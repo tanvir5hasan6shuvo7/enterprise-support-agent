@@ -1,0 +1,255 @@
+﻿import json
+from typing import Any
+from openai import OpenAI
+from langchain_core.messages import AIMessage
+from langgraph.types import interrupt
+from app.config import settings
+from app.graph.state import SupportAgentState
+from app.rag.hybrid_retriever import get_hybrid_retriever
+
+import re
+import sqlite3
+from pathlib import Path
+
+_REFUND_DB_PATH = Path("/app/data/processed_refunds.db")
+
+
+def _extract_order_id(text: str) -> str | None:
+    m = re.search(r"#?\b(order[-_\s]*)?#?(\d{3,})\b", text, flags=re.IGNORECASE)
+    if m:
+        return m.group(2)
+    m2 = re.search(r"#(\w+)", text)
+    return m2.group(1).upper() if m2 else None
+
+
+def _init_refund_db() -> None:
+    _REFUND_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(_REFUND_DB_PATH) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS processed_refunds (
+                order_id TEXT PRIMARY KEY,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.commit()
+
+
+def _is_already_refunded(order_id: str | None) -> bool:
+    if not order_id:
+        return False
+    _init_refund_db()
+    with sqlite3.connect(_REFUND_DB_PATH) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM processed_refunds WHERE order_id = ?",
+            (order_id,),
+        ).fetchone()
+        return row is not None
+
+
+def _mark_refund_processed(order_id: str | None) -> None:
+    if not order_id:
+        return
+    _init_refund_db()
+    with sqlite3.connect(_REFUND_DB_PATH) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO processed_refunds (order_id) VALUES (?)",
+            (order_id,),
+        )
+        conn.commit()
+
+
+def _get_llm_client() -> OpenAI:
+    return OpenAI(
+        api_key=settings.groq_api_key,
+        base_url=settings.groq_base_url,
+    )
+
+
+def _generate_text(prompt: str, state: SupportAgentState) -> tuple[str, int]:
+    """Groq API দিয়ে টেক্সট জেনারেট করে এবং বর্তমান টার্নের অভ্যন্তরীণ LLM কল গণনা করে।"""
+    current_calls = state.get("api_call_count", 0)
+    client = _get_llm_client()
+    response = client.chat.completions.create(
+        model=settings.groq_model,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.2,
+        max_tokens=450,
+    )
+    text = (response.choices[0].message.content or "").strip()
+    return text, current_calls + 1
+
+
+def retrieve_node(state: SupportAgentState) -> dict[str, Any]:
+    """ChromaDB + BM25 Hybrid Search ও Cross-Encoder Reranking চালিয়ে ডকুমেন্ট আনে।"""
+    search_q = state.get("rewritten_query") or state["query"]
+    retriever = get_hybrid_retriever()
+    top_docs = retriever.search_and_rerank(search_q, top_k=3)
+
+    context_lines = [
+        f"- Source: {d['source']} | Score: {d['rerank_score']} | Content: {str(d.get('text', ''))[:450]}"
+        for d in top_docs
+    ]
+    citations = list(dict.fromkeys(d["source"] for d in top_docs))
+
+    prompt = f"""
+You are a strict RAG evaluator.
+User Query: "{search_q}"
+Retrieved & Reranked Context:
+{chr(10).join(context_lines)}
+
+Does the retrieved context contain enough specific policy/support facts to answer the query accurately?
+Reply ONLY with JSON: {{"sufficient": true}} or {{"sufficient": false}}.
+"""
+    raw, calls = _generate_text(prompt, state)
+    sufficient = False
+    try:
+        cleaned = raw.strip().removeprefix("`json").removesuffix("`").strip()
+        parsed = json.loads(cleaned)
+        sufficient = bool(parsed.get("sufficient", False))
+    except Exception:
+        sufficient = len(top_docs) > 0
+
+    return {
+        "retrieved_docs": top_docs,
+        "citations": citations,
+        "is_sufficient": sufficient,
+        "api_call_count": calls,
+    }
+
+
+def rewrite_query_node(state: SupportAgentState) -> dict[str, Any]:
+    """পর্যাপ্ত তথ্য না পেলে কোয়েরি রি-রাইট করে।"""
+    rewrite_count = state.get("rewrite_count", 0)
+    if rewrite_count >= settings.max_rewrite_attempts:
+        return {"rewrite_count": rewrite_count}
+
+    prompt = f"""
+Rewrite the following customer support query to improve hybrid vector + keyword retrieval accuracy.
+Keep it concise and focused on policies, billing, refunds, shipping, security, or account actions.
+Original Query: "{state['query']}"
+Reply with ONLY the rewritten query text.
+"""
+    rewritten, calls = _generate_text(prompt, state)
+    return {
+        "rewritten_query": rewritten or state["query"],
+        "rewrite_count": rewrite_count + 1,
+        "api_call_count": calls,
+    }
+
+
+def classify_action_node(state: SupportAgentState) -> dict[str, Any]:
+    """ইউজার আসলেই রিফান্ড বা অ্যাকাউন্ট ডিলিটের অ্যাকশন এক্সিকিউট করতে চাচ্ছে কি না নির্ণয় করে।"""
+    latest_text = state["query"]
+    prompt = f"""
+Classify whether the customer is requesting to EXECUTE a state-changing action right now.
+Allowed actions: "none", "refund", "account_delete".
+
+Rules:
+- Choose "refund" ONLY if the user is actively requesting/initiating a refund for an order/payment (e.g., "I want a refund", "refund my order #123"). Questions asking ABOUT the refund policy ("What is the refund policy?", "How long do refunds take?") MUST be "none".
+- Choose "account_delete" ONLY if the user is requesting to delete/close their account. Questions about account deletion rules MUST be "none".
+- Otherwise choose "none".
+
+Message: "{latest_text}"
+Reply ONLY with JSON: {{"action": "none" | "refund" | "account_delete", "reason": "short summary"}}
+"""
+    raw, calls = _generate_text(prompt, state)
+    action = "none"
+    reason = ""
+    try:
+        cleaned = raw.strip().removeprefix("`json").removesuffix("`").strip()
+        parsed = json.loads(cleaned)
+        if parsed.get("action") in ("none", "refund", "account_delete"):
+            action = parsed["action"]
+        reason = str(parsed.get("reason", ""))
+    except Exception:
+        action = "none"
+
+    requires_hitl = action in ("refund", "account_delete")
+    return {
+        "requires_hitl": requires_hitl,
+        "action_type": action,
+        "action_payload": {"reason": reason, "query": latest_text} if requires_hitl else {},
+        "api_call_count": calls,
+    }
+
+
+def hitl_approval_node(state: SupportAgentState) -> dict[str, Any]:
+    """LangGraph interrupt দিয়ে অ্যাডমিনের সিদ্ধান্তের জন্য অপেক্ষা করে।"""
+    decision_data = interrupt(
+        {
+            "thread_id": state["thread_id"],
+            "action_type": state.get("action_type"),
+            "payload": state.get("action_payload", {}),
+            "message": "Admin approval required before executing sensitive action.",
+        }
+    )
+
+    approved = bool(decision_data.get("approved", False)) if isinstance(decision_data, dict) else False
+    return {
+        "hitl_decision": "approved" if approved else "rejected",
+    }
+
+
+def execute_or_respond_node(state: SupportAgentState) -> dict[str, Any]:
+    """HITL ফলাফল ও Reranked RAG কনটেক্সট মিলিয়ে সাইটেশনসহ চূড়ান্ত উত্তর তৈরি করে।"""
+    hitl_decision = state.get("hitl_decision")
+    action_type = state.get("action_type")
+    docs = state.get("retrieved_docs", [])
+    citations = state.get("citations", [])
+
+    context_block = "\n".join(
+        f"- [{d.get('source', 'KB')}]: {d.get('text', '')}" for d in docs
+    )
+    sources_footer = f"\n\nSources: {', '.join(citations)}" if citations else ""
+
+    if action_type in ("refund", "account_delete") and hitl_decision == "rejected":
+        msg = (
+            f"Your request for '{action_type}' was reviewed by an administrator and could not be approved at this time.\n"
+            f"Reference Policy:\n{context_block}{sources_footer}"
+        )
+        return {
+            "final_response": msg,
+            "messages": [AIMessage(content=msg)],
+        }
+
+    order_id = _extract_order_id(state.get("query", ""))
+    if action_type == "refund" and _is_already_refunded(order_id):
+        dup_msg = f"You already refunded your product for order #{order_id}.{sources_footer}"
+        return {
+            "final_response": dup_msg,
+            "messages": [AIMessage(content=dup_msg)],
+        }
+
+    action_note = ""
+    if action_type in ("refund", "account_delete") and hitl_decision == "approved":
+        if action_type == "refund":
+            _mark_refund_processed(order_id)
+        action_note = f"\n\n[Admin Approved] Action '{action_type}' has been queued for processing."
+
+    prompt = f"""
+You are an enterprise customer support agent.
+Answer the customer's query accurately using ONLY the facts in the context below.
+Preserve exact numbers, dollar amounts, and time periods as written.
+Cite sources inline ONLY by their exact bracketed source name (for example [Refund & Return Policy (Sec 2.1)]). Never invent placeholder source names.
+
+Customer Query: "{state['query']}"
+Context:
+{context_block}
+{action_note}
+
+Provide a clear, polite, well-structured response.
+"""
+    answer, calls = _generate_text(prompt, state)
+    if not answer and action_type in ("refund", "account_delete") and hitl_decision == "approved":
+        answer = f"Your {action_type.replace('_', ' ')} request has been reviewed and approved by our support supervisor. Please allow standard processing time as outlined in our policy below."
+    final_msg = f"{answer}{action_note}{sources_footer}".strip()
+    return {
+        "final_response": final_msg,
+        "messages": [AIMessage(content=final_msg)],
+        "api_call_count": calls,
+    }
+
+
+

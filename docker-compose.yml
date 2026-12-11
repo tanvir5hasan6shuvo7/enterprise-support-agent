@@ -1,0 +1,15 @@
+﻿services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: support-agent-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      - SQLITE_CHECKPOINT_PATH=/app/data/checkpoints.sqlite
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

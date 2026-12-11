@@ -1,0 +1,51 @@
+﻿{
+  "name": "Enterprise Support Agent - HITL Webhook Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "support-hitl-events",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-hitl-trigger",
+      "name": "Support HITL Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [260, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ .body.event }}",
+              "operation": "equals",
+              "value2": "hitl.resolved"
+            }
+          ]
+        }
+      },
+      "id": "if-event-resolved",
+      "name": "Is HITL Resolved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [520, 300]
+    }
+  ],
+  "connections": {
+    "Support HITL Webhook": {
+      "main": [
+        [
+          {
+            "node": "Is HITL Resolved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {}
+}
