@@ -1,4 +1,4 @@
-ï»¿"use client";
+"use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -354,7 +354,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
           " " +
           (activeSession.messages.slice(-2).map((m) => m.content).join(" "))
       );
-      if (typeof approved !== "undefined" && approved && isRefundAction) {
+      if (isRefundAction) {
         addNextRefundSamplePrompt(pendingOrderNum);
       }
 
@@ -483,7 +483,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
           " " +
           (activeSession.messages.slice(-2).map((m) => m.content).join(" "))
       );
-      if (typeof approved !== "undefined" && approved && isRefundAction) {
+      if (isRefundAction) {
         addNextRefundSamplePrompt(pendingOrderNum);
       }
 
@@ -549,7 +549,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
             id: `db-${entry?.table || "refund"}-${orderId}-${idx}`,
             event: `process_refund (#${orderId})`,
             status: "verified",
-            detail: `SQLite commit â€¢ Table: ${entry?.table || "processed_refunds"}`,
+            detail: `SQLite commit • Table: ${entry?.table || "processed_refunds"}`,
             actionType: "refund",
             timestamp: createdAt,
           };
@@ -593,7 +593,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 </Badge>
               </div>
               <p className="text-xs text-zinc-400">
-                Hybrid RAG â€¢ Cross-Encoder Reranking â€¢ LangGraph HITL â€¢ n8n
+                Hybrid RAG • Cross-Encoder Reranking • LangGraph HITL • n8n
                 Automation
               </p>
             </div>
