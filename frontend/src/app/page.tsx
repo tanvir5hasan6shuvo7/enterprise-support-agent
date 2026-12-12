@@ -549,7 +549,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
             id: `db-${entry?.table || "refund"}-${orderId}-${idx}`,
             event: `process_refund (#${orderId})`,
             status: "verified",
-            detail: `SQLite commit • Table: ${entry?.table || "processed_refunds"}`,
+            detail: `SQLite commit â€¢ Table: ${entry?.table || "processed_refunds"}`,
             actionType: "refund",
             timestamp: createdAt,
           };
@@ -593,7 +593,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 </Badge>
               </div>
               <p className="text-xs text-zinc-400">
-                Hybrid RAG • Cross-Encoder Reranking • LangGraph HITL • n8n
+                Hybrid RAG | Cross-Encoder Reranking | LangGraph HITL | n8n
                 Automation
               </p>
             </div>
