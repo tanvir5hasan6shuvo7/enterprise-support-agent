@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import logging
 import asyncio
 import hashlib
@@ -19,6 +19,7 @@ from app.automation.n8n_notifier import notify_n8n
 from app.graph.workflow import build_support_graph, get_checkpointer
 from app.hitl.queue_store import get_hitl_queue_store
 from app.rag.hybrid_retriever import get_hybrid_retriever
+from app.observability import get_metrics_summary, init_metrics_db, record_trace
 CACHE_TTL_SECONDS = 86400
 _RESPONSE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _CACHE_LOCK = threading.Lock()
@@ -131,6 +132,7 @@ class AgentResponse(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _init_quota_db()
+    init_metrics_db()
     checkpointer = get_checkpointer()
     app.state.graph = build_support_graph(checkpointer)
     get_hybrid_retriever()
@@ -201,11 +203,12 @@ async def chat_endpoint(
     request: Request,
     x_client_id: str | None = Header(default=None, alias="X-Client-ID"),
 ) -> AgentResponse:
+    _started_at = time.perf_counter()
     client_key = _resolve_client_key(request, x_client_id)
     cached = _get_cached_response(req.message)
     if cached is not None:
         calls_used = _get_current_quota(client_key)
-        return AgentResponse(
+        _cached_res = AgentResponse(
             thread_id=req.thread_id,
             status="completed",
             response=str(cached.get("response") or ""),
@@ -214,6 +217,8 @@ async def chat_endpoint(
             api_calls_used=calls_used,
             cached=True,
         )
+        record_trace(endpoint="/api/chat", thread_id=req.thread_id, status="cached", latency_ms=(time.perf_counter() - _started_at) * 1000, cache_hit=True, llm_calls=0)
+        return _cached_res
     calls_used = _consume_client_quota(client_key)
     graph = getattr(request.app.state, "graph", None)
     if graph is None:
@@ -256,6 +261,7 @@ async def chat_endpoint(
                 "retrieved_sources": result.retrieved_sources,
             },
         )
+    record_trace(endpoint="/api/chat", thread_id=req.thread_id, status=result.status, latency_ms=(time.perf_counter() - _started_at) * 1000, cache_hit=False, interrupt_triggered=(result.status == "pending_approval"), llm_calls=1)
     return result
 @app.post("/api/hitl/resume", response_model=AgentResponse, tags=["HITL Admin"])
 async def resume_hitl_endpoint(
@@ -348,3 +354,10 @@ async def get_audit_log():
             except Exception:
                 pass
     return {"count": len(logs), "logs": logs[:10]}
+
+
+@app.get("/api/metrics", tags=["Observability"])
+def metrics_endpoint(limit: int = 20) -> dict[str, Any]:
+    return get_metrics_summary(limit=limit)
+
+
