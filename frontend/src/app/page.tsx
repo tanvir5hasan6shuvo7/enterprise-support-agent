@@ -124,6 +124,7 @@ export default function EnterpriseSupportDashboard() {
   const [callsUsed, setCallsUsed] = useState<number>(0);
   const [showPrompts, setShowPrompts] = useState<boolean>(true);
   const [isLocalhost, setIsLocalhost] = useState<boolean>(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -675,7 +676,6 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
               </Button>
                 )}
 
-
           </div>
         </div>
       </header>
@@ -683,22 +683,34 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
       {/* 3-Column Enterprise Workspace */}
       <main className="mx-auto grid max-w-[1440px] grid-cols-1 gap-5 px-5 py-5 lg:grid-cols-12">
         {/* Column 1: Chat History Sidebar (3 cols) */}
+        {isHistoryOpen && (
         <aside className="lg:col-span-3">
-          <Card className="flex h-[calc(100vh-116px)] flex-col border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
-            <CardHeader className="pb-3">
+          <Card className="flex h-[calc(100vh-116px)] flex-col gap-0 py-0 border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
+            <CardHeader className="px-4 pt-3 pb-2">
               <div className="flex items-center justify-between">
                 <CardTitle className="flex items-center gap-2 text-sm font-medium text-zinc-200">
                   <History className="h-4 w-4 text-emerald-400" />
                   Chat History
                 </CardTitle>
-                <Button
-                  size="sm"
-                  onClick={handleNewChat}
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsHistoryOpen(false)}
+                    className="h-8 border-zinc-700 bg-zinc-950 px-2 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-white"
+                  >
+                    Hide
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={handleNewChat}
                   className="h-8 bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-500"
                 >
                   <Plus className="mr-1 h-3.5 w-3.5" />
-                  New Chat
-                </Button>
+                    New Chat
+                  </Button>
+                </div>
               </div>
               <CardDescription className="text-xs text-zinc-500">
                 Persistent conversation threads with independent HITL state.
@@ -771,13 +783,16 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
             </CardContent>
           </Card>
         </aside>
+        )}
 
         {/* Column 2: Active Conversation & Clean HITL Confirmation (5 cols) */}
-        <section className="flex flex-col gap-4 lg:col-span-5">
-          <Card className="flex h-[calc(100vh-116px)] flex-col border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
-            <CardHeader className="pb-3">
+
+        <section className={`flex flex-col gap-4 ${isHistoryOpen ? "lg:col-span-5" : "lg:col-span-8"}`}>
+          <Card className="flex h-[calc(100vh-116px)] flex-col gap-0 py-0 border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
+            <CardHeader className="px-4 pt-3 pb-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
+                  {!isHistoryOpen && (<div className="mb-2"><Button type="button" variant="outline" size="sm" onClick={() => setIsHistoryOpen(true)} className="h-7 shrink-0 border-emerald-500/30 bg-zinc-950/90 px-2.5 text-xs text-emerald-300 hover:border-emerald-500/50 hover:bg-zinc-900 hover:text-emerald-200"><History className="mr-1.5 h-3.5 w-3.5" />Show History</Button></div>)}
                   <CardTitle className="flex items-center gap-2 truncate text-sm font-semibold">
                     <Sparkles className="h-4 w-4 shrink-0 text-emerald-400" />
                     <span className="truncate">
@@ -788,7 +803,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                     Grounded enterprise assistant with human approval gates
                   </CardDescription>
                 </div>
-                {pendingInterrupt ? (
+                                  {pendingInterrupt ? (
                   <Badge className="shrink-0 bg-amber-500/20 text-amber-300">
                     Awaiting Supervisor
                   </Badge>
@@ -850,7 +865,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
             <Separator className="bg-zinc-800" />
 
             {/* Scrollable Messages Area */}
-            <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
+            <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-2 pb-3">
               <div className="min-h-0 flex-1 overflow-y-auto scroll-smooth pr-2">
                 <div className="flex flex-col gap-4 pb-2">
                   {activeSession?.messages.map((msg) => (
@@ -882,7 +897,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                             : "border border-zinc-800 bg-zinc-950 text-zinc-200"
                         }`}
                       >
-                        <div className="whitespace-pre-wrap">{msg.content}</div>
+                        <div className="whitespace-pre-wrap">{msg.content.replace(/[ \t]*\*?\[[^\]\n]*\(Sec\s*[\d.]+\)\]\*?/gi, "").replace(/[ \t]+([.,;:])/g, "$1").replace(/\n{3,}/g, "\n\n").split(/(\*\*[^*\n]+\*\*)/g).map((part, idx) => part.startsWith("**") && part.endsWith("**") ? <strong key={idx} className="font-semibold text-zinc-100">{part.slice(2, -2)}</strong> : part)}</div>
 
                         {msg.citations && msg.citations.length > 0 && (
                           <div className="mt-2.5 flex flex-wrap gap-1 border-t border-zinc-800/80 pt-2">
@@ -1052,8 +1067,8 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
 
         {/* Column 3: Live Pipeline Trace, RAG Evidence & n8n Audit Logs (4 cols) */}
         <aside className="lg:col-span-4">
-          <Card className="flex h-[calc(100vh-116px)] flex-col border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
-            <CardHeader className="pb-3">
+          <Card className="flex h-[calc(100vh-116px)] flex-col gap-0 py-0 border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
+            <CardHeader className="px-4 pt-3 pb-2">
               <CardTitle className="flex items-center gap-2 text-sm font-semibold">
                 <Activity className="h-4 w-4 text-emerald-400" />
                 Live Observability &amp; Grounding

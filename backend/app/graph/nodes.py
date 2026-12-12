@@ -282,7 +282,9 @@ def execute_or_respond_node(state: SupportAgentState) -> dict[str, Any]:
 You are an enterprise customer support agent.
 Answer the customer's query accurately using ONLY the facts in the context below.
 Preserve exact numbers, dollar amounts, and time periods as written.
-Cite sources inline ONLY by their exact bracketed source name (for example [Refund & Return Policy (Sec 2.1)]). Never invent placeholder source names.
+Do NOT include inline bracketed citations (sources are already displayed separately in the UI).
+Do NOT use Markdown tables; use clean, concise bullet points instead.
+Write directly as a live chat support agent—never use email greetings, sign-offs, or placeholders like [Customer Name], [Your Name], or [Company Name].
 
 Customer Query: "{state['query']}"
 Context:
@@ -294,6 +296,11 @@ Provide a clear, polite, well-structured response.
     answer, calls = _generate_text(prompt, state)
     if not answer and action_type in ("refund", "account_delete") and hitl_decision == "approved":
         answer = f"Your {action_type.replace('_', ' ')} request has been reviewed and approved by our support supervisor. Please allow standard processing time as outlined in our policy below."
+    _re = __import__("re")
+    answer = _re.sub(r"(?im)^Subject:.*\n*", "", answer)
+    answer = _re.sub(r"(?im)^(Dear|Hello|Hi)\s*(\[[^\]]+\]|Customer|Valued Customer)?,?\s*\n+", "", answer)
+    answer = _re.sub(r"(?ims)\n*(Warm regards|Best regards|Kind regards|Sincerely),?\s*\n.*$", "", answer)
+    answer = _re.sub(r"\n*---\s*$", "", answer).strip()
     final_msg = _sanitize_text(f"{answer}{action_note}{sources_footer}".strip())
     return {
         "final_response": final_msg,
