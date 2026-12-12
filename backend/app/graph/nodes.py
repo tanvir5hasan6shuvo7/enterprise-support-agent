@@ -1,5 +1,6 @@
-﻿import json
+import json
 from typing import Any
+from tenacity import retry, stop_after_attempt, wait_exponential
 from openai import OpenAI
 from langchain_core.messages import AIMessage
 from langgraph.types import interrupt
@@ -67,18 +68,67 @@ def _get_llm_client() -> OpenAI:
     )
 
 
-def _generate_text(prompt: str, state: SupportAgentState) -> tuple[str, int]:
-    """Groq API দিয়ে টেক্সট জেনারেট করে এবং বর্তমান টার্নের অভ্যন্তরীণ LLM কল গণনা করে।"""
-    current_calls = state.get("api_call_count", 0)
+def _sanitize_text(val: str) -> str:
+    """Clean mojibake characters, non-breaking spaces, and curly punctuation."""
+    if not val:
+        return ""
+    try:
+        fixed = val.encode("latin-1").decode("utf-8")
+    except Exception:
+        fixed = val
+    replacements = {
+        "\u00e2\u0080\u00af": " ",
+        "\u00e2\u0080\u0099": "'",
+        "\u00e2\u0080\u009c": '"',
+        "\u00e2\u0080\u009d": '"',
+        "\u00e2\u0080\u0094": "-",
+        "\u00e2\u0080\u0093": "-",
+        "\u202f": " ",
+        "\u00a0": " ",
+        "\u2019": "'",
+        "\u2018": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2014": "-",
+        "\u2013": "-",
+    }
+    for bad, good in replacements.items():
+        fixed = fixed.replace(bad, good)
+    fixed = re.sub(r"\n{3,}", "\n\n", fixed)
+    fixed = fixed.replace("\u3010", "[").replace("\u3011", "]")
+    import re as _re
+    fixed = _re.sub(r"\]+", "]", fixed)
+    fixed = _re.sub(r"\[\[", "[", fixed)
+    return fixed.strip()
+
+
+@retry(
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=1, min=1, max=6),
+    reraise=True,
+)
+def _call_groq_with_retry(prompt: str) -> str:
     client = _get_llm_client()
     response = client.chat.completions.create(
         model=settings.groq_model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.2,
-        max_tokens=450,
+        max_tokens=900,
     )
-    text = (response.choices[0].message.content or "").strip()
-    return text, current_calls + 1
+    text = _sanitize_text((response.choices[0].message.content or "").strip())
+    if not text:
+        raise ValueError("Empty LLM response")
+    return text
+
+
+def _generate_text(prompt: str, state: SupportAgentState) -> tuple[str, int]:
+    """Generate text via Groq API with tenacity retries and safe fallback."""
+    current_calls = state.get("api_call_count", 0)
+    try:
+        text = _call_groq_with_retry(prompt)
+        return text, current_calls + 1
+    except Exception:
+        return "", current_calls + 1
 
 
 def retrieve_node(state: SupportAgentState) -> dict[str, Any]:
@@ -202,7 +252,7 @@ def execute_or_respond_node(state: SupportAgentState) -> dict[str, Any]:
     context_block = "\n".join(
         f"- [{d.get('source', 'KB')}]: {d.get('text', '')}" for d in docs
     )
-    sources_footer = f"\n\nSources: {', '.join(citations)}" if citations else ""
+    sources_footer = ""
 
     if action_type in ("refund", "account_delete") and hitl_decision == "rejected":
         msg = (
@@ -244,7 +294,7 @@ Provide a clear, polite, well-structured response.
     answer, calls = _generate_text(prompt, state)
     if not answer and action_type in ("refund", "account_delete") and hitl_decision == "approved":
         answer = f"Your {action_type.replace('_', ' ')} request has been reviewed and approved by our support supervisor. Please allow standard processing time as outlined in our policy below."
-    final_msg = f"{answer}{action_note}{sources_footer}".strip()
+    final_msg = _sanitize_text(f"{answer}{action_note}{sources_footer}".strip())
     return {
         "final_response": final_msg,
         "messages": [AIMessage(content=final_msg)],

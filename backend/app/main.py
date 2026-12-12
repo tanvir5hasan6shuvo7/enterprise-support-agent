@@ -1,4 +1,8 @@
-﻿import hashlib
+import asyncio
+import logging
+import asyncio
+import hashlib
+import logging
 import os
 import sqlite3
 import threading
@@ -15,18 +19,13 @@ from app.automation.n8n_notifier import notify_n8n
 from app.graph.workflow import build_support_graph, get_checkpointer
 from app.hitl.queue_store import get_hitl_queue_store
 from app.rag.hybrid_retriever import get_hybrid_retriever
-
-
 CACHE_TTL_SECONDS = 86400
 _RESPONSE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _CACHE_LOCK = threading.Lock()
-
-
+logger = logging.getLogger(__name__)
 def _cache_key(message: str) -> str:
     normalized = " ".join(message.strip().lower().split())
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-
-
 def _get_cached_response(message: str) -> dict[str, Any] | None:
     key = _cache_key(message)
     with _CACHE_LOCK:
@@ -38,8 +37,6 @@ def _get_cached_response(message: str) -> dict[str, Any] | None:
             _RESPONSE_CACHE.pop(key, None)
             return None
         return dict(payload)
-
-
 def _set_cached_response(message: str, payload: dict[str, Any]) -> None:
     key = _cache_key(message)
     with _CACHE_LOCK:
@@ -47,8 +44,6 @@ def _set_cached_response(message: str, payload: dict[str, Any]) -> None:
             oldest_key = next(iter(_RESPONSE_CACHE))
             _RESPONSE_CACHE.pop(oldest_key, None)
         _RESPONSE_CACHE[key] = (time.time() + CACHE_TTL_SECONDS, dict(payload))
-
-
 def _get_current_quota(client_key: str) -> int:
     _init_quota_db()
     with sqlite3.connect(_QUOTA_DB_PATH) as conn:
@@ -60,8 +55,6 @@ def _get_current_quota(client_key: str) -> int:
 MAX_LIFETIME_CALLS = int(os.getenv("MAX_PROJECT_CALLS", "5"))
 _QUOTA_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "client_quota.db"
 _QUOTA_LOCK = threading.Lock()
-
-
 def _init_quota_db() -> None:
     _QUOTA_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(_QUOTA_DB_PATH) as conn:
@@ -74,8 +67,6 @@ def _init_quota_db() -> None:
             """
         )
         conn.commit()
-
-
 def _consume_client_quota(client_key: str) -> int:
     with _QUOTA_LOCK:
         _init_quota_db()
@@ -104,37 +95,25 @@ def _consume_client_quota(client_key: str) -> int:
             )
             conn.commit()
             return next_used
-
-
 def _resolve_client_key(request: Request, x_client_id: str | None) -> str:
     ip = request.client.host if request.client else "local"
     cid = (x_client_id or "").strip() or "default"
     raw = f"{ip}:{cid}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
 class ChatRequest(BaseModel):
     thread_id: str = Field(..., min_length=1, examples=["thread-101"])
     message: str = Field(..., min_length=1, examples=["What is your refund policy?"])
-
-
 class HITLResumeRequest(BaseModel):
     thread_id: str = Field(..., min_length=1, examples=["thread-101"])
     approved: bool
     reviewer_note: str = ""
-
-
 class KBDocumentInput(BaseModel):
     id: str = Field(..., min_length=1, examples=["policy-warranty-01"])
     source: str = Field(..., min_length=1, examples=["Hardware Warranty Policy (Sec 3.1)"])
     category: str = Field(default="general", examples=["warranty"])
     text: str = Field(..., min_length=5, examples=["All enterprise hardware includes a 24-month replacement warranty."])
-
-
 class KBIngestRequest(BaseModel):
     documents: list[KBDocumentInput]
-
-
 class AgentResponse(BaseModel):
     thread_id: str
     status: str
@@ -145,15 +124,11 @@ class AgentResponse(BaseModel):
     automation: dict[str, Any] | None = None
     api_calls_used: int = 0
     cached: bool = False
-
     @field_validator("response", mode="before")
     @classmethod
     def _coerce_response(cls, v: Any) -> str:
         return "" if v is None else str(v)
-
-
 @asynccontextmanager
-
 async def lifespan(app: FastAPI):
     _init_quota_db()
     checkpointer = get_checkpointer()
@@ -161,14 +136,11 @@ async def lifespan(app: FastAPI):
     get_hybrid_retriever()
     get_hitl_queue_store()
     yield
-
-
 app = FastAPI(
     title="Enterprise Autonomous Support Agent API",
     version="1.3.0",
     lifespan=lifespan,
 )
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -176,8 +148,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
 def _format_graph_output(
     thread_id: str,
     graph: Any,
@@ -187,7 +157,6 @@ def _format_graph_output(
 ) -> AgentResponse:
     snapshot = graph.get_state(config)
     values = snapshot.values or {}
-
     if snapshot.tasks and snapshot.tasks[0].interrupts:
         interrupt_val = snapshot.tasks[0].interrupts[0].value
         payload_dict = interrupt_val if isinstance(interrupt_val, dict) else {"detail": interrupt_val}
@@ -205,7 +174,6 @@ def _format_graph_output(
             automation=automation_info,
             api_calls_used=client_calls_used,
         )
-
     return AgentResponse(
         thread_id=thread_id,
         status="completed",
@@ -215,28 +183,20 @@ def _format_graph_output(
         automation=automation_info,
         api_calls_used=client_calls_used,
     )
-
-
 @app.get("/health", tags=["System"])
 def health_check() -> dict[str, str]:
     return {"status": "ok", "rag": "hybrid_chromadb_bm25_reranker", "hitl_queue": "sqlite"}
-
-
 @app.post("/api/kb/ingest", tags=["Knowledge Base"])
 def ingest_kb_documents(req: KBIngestRequest) -> dict[str, Any]:
     retriever = get_hybrid_retriever()
     count = retriever.ingest_documents([d.model_dump() for d in req.documents])
     return {"status": "ingested", "count": count}
-
-
 @app.get("/api/hitl/pending", tags=["HITL Admin"])
 def list_pending_hitl() -> dict[str, Any]:
     items = get_hitl_queue_store().list_pending()
     return {"count": len(items), "items": items}
-
-
 @app.post("/api/chat", response_model=AgentResponse, tags=["Support Agent"])
-def chat_endpoint(
+async def chat_endpoint(
     req: ChatRequest,
     request: Request,
     x_client_id: str | None = Header(default=None, alias="X-Client-ID"),
@@ -259,7 +219,28 @@ def chat_endpoint(
     if graph is None:
         raise HTTPException(status_code=503, detail="Support graph not initialized.")
     config = {"configurable": {"thread_id": req.thread_id}}
-    graph.invoke({"query": req.message, "thread_id": req.thread_id, "rewritten_query": "", "rewrite_count": 0, "hitl_decision": None, "final_response": "", "messages": [{"role": "user", "content": req.message}]}, config=config)
+    try:
+        await asyncio.to_thread(
+            graph.invoke,
+            {
+                "query": req.message,
+                "thread_id": req.thread_id,
+                "rewritten_query": "",
+                "rewrite_count": 0,
+                "hitl_decision": None,
+                "final_response": "",
+                "messages": [{"role": "user", "content": req.message}],
+            },
+            config=config,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger(__name__).exception("Graph execution failed in /api/chat for thread_id=%s", req.thread_id)
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to process request right now. Please try again.",
+        )
     result = _format_graph_output(
         thread_id=req.thread_id,
         graph=graph,
@@ -276,10 +257,8 @@ def chat_endpoint(
             },
         )
     return result
-
-
 @app.post("/api/hitl/resume", response_model=AgentResponse, tags=["HITL Admin"])
-def resume_hitl_endpoint(
+async def resume_hitl_endpoint(
     req: HITLResumeRequest,
     request: Request,
     x_client_id: str | None = Header(default=None, alias="X-Client-ID"),
@@ -292,7 +271,13 @@ def resume_hitl_endpoint(
         raise HTTPException(status_code=503, detail="Support graph not initialized.")
     config = {"configurable": {"thread_id": req.thread_id}}
     resume_val = {"approved": req.approved, "reviewer_note": req.reviewer_note}
-    graph.invoke(Command(resume=resume_val), config=config)
+    try:
+        await asyncio.to_thread(graph.invoke, Command(resume=resume_val), config=config)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Graph resume failed")
+        raise HTTPException(status_code=500, detail="Unable to resume workflow right now. Please try again.") from exc
     get_hitl_queue_store().mark_resolved(req.thread_id, approved=req.approved)
     return _format_graph_output(
         thread_id=req.thread_id,
@@ -300,7 +285,6 @@ def resume_hitl_endpoint(
         config=config,
         client_calls_used=calls_used,
     )
-
 @app.get("/api/next-order-id")
 async def get_next_unused_order_id():
     import sqlite3, pathlib
@@ -333,7 +317,6 @@ async def get_next_unused_order_id():
     while n in used:
         n += 1
     return {"next_order_id": n, "used_orders": sorted(used)}
-
 @app.get("/api/audit-log")
 async def get_audit_log():
     import sqlite3, pathlib
@@ -365,4 +348,3 @@ async def get_audit_log():
             except Exception:
                 pass
     return {"count": len(logs), "logs": logs[:10]}
-

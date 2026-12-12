@@ -593,7 +593,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 </Badge>
               </div>
               <p className="text-xs text-zinc-400">
-                Hybrid RAG ? Cross-Encoder Reranking ? LangGraph HITL ? n8n
+                Hybrid RAG • Cross-Encoder Reranking • LangGraph HITL • n8n
                 Automation
               </p>
             </div>
