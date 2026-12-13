@@ -897,7 +897,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                     </span>
                   </CardTitle>
                   <CardDescription className="text-xs text-zinc-400">
-                    Grounded enterprise assistant with human approval gates
+                    Grounded enterprise assistant with human approval gates • Demo uses fictional company policy data
                   </CardDescription>
                 </div>
                                   {pendingInterrupt ? (

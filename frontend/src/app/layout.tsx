@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -13,6 +13,14 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://shuvoxai.xyz"),
+  openGraph: {
+    title: "Enterprise Support Agent | Hybrid RAG & HITL Demo",
+    description: "Production-ready AI Support Agent with Hybrid Search, Reranking, LangGraph HITL, and Automated Evals.",
+    url: "https://shuvoxai.xyz",
+    siteName: "Enterprise Support Agent",
+    type: "website",
+  },
   title: "Enterprise Support Agent | Hybrid RAG & HITL Demo",
   description: "Production-ready AI Support Agent with Hybrid Search, Reranking, LangGraph HITL, and Automated Evals.",
 };
