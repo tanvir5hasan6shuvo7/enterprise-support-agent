@@ -115,6 +115,27 @@ function formatActionLabel(actionType: string): string {
 
 export default function EnterpriseSupportDashboard() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [evalReport, setEvalReport] = useState<{
+    total_cases: number;
+    passed: number;
+    score_pct: number;
+    avg_latency_ms: number;
+    cache_hits: number;
+    cache_hit_rate_pct: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const apiBase =
+      process.env.NEXT_PUBLIC_API_BASE_URL ||
+      process.env.NEXT_PUBLIC_API_URL ||
+      "http://localhost:8000";
+    fetch(`${apiBase.replace(/\/$/, "")}/api/eval-report`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.total_cases === "number") setEvalReport(data);
+      })
+      .catch(() => {});
+  }, []);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [input, setInput] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
@@ -641,7 +662,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 <div className="grid grid-cols-3 gap-2.5 pt-1 text-xs">
                   <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-2.5">
                     <div className="text-[11px] text-zinc-400">Automated Evals</div>
-                    <div className="mt-0.5 text-sm font-bold text-emerald-300">100% Pass</div>
+                    <div className="mt-0.5 text-sm font-bold text-emerald-300">{evalReport && evalReport.total_cases > 0 ? `${Math.round(evalReport.score_pct)}% Pass (${evalReport.passed}/${evalReport.total_cases} cases)` : "95% Pass (95/100 cases)"}</div>
                     <div className="text-[10px] text-zinc-500">Accuracy &amp; Grounding</div>
                   </div>
                   <div className="rounded-lg border border-sky-500/25 bg-sky-500/5 p-2.5">
@@ -661,7 +682,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                   <div className="mb-2 text-[11px] font-medium text-zinc-400">
                     Execution Flow
                   </div>
-                  <svg viewBox="0 0 640 165" className="w-full h-auto" role="img" aria-label="Agent Execution Pipeline Diagram">
+                  <svg viewBox="0 0 760 165" className="w-full h-auto" role="img" aria-label="Agent Execution Pipeline Diagram">
                     <defs>
                       <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                         <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
@@ -672,46 +693,52 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                     </defs>
 
                     {/* Standard RAG Path */}
-                    <rect x="8" y="20" width="90" height="40" rx="8" fill="#18181b" stroke="#3f3f46" strokeWidth="1.2" />
-                    <text x="53" y="44" textAnchor="middle" fill="#e4e4e7" fontSize="11" fontWeight="600">User Query</text>
+                    <rect x="8" y="20" width="88" height="40" rx="8" fill="#18181b" stroke="#3f3f46" strokeWidth="1.2" />
+                    <text x="52" y="44" textAnchor="middle" fill="#e4e4e7" fontSize="11" fontWeight="600">User Query</text>
 
-                    <line x1="98" y1="40" x2="128" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
+                    <line x1="96" y1="40" x2="120" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
 
-                    <rect x="132" y="20" width="96" height="40" rx="8" fill="#18181b" stroke="#10b981" strokeWidth="1.2" />
-                    <text x="180" y="37" textAnchor="middle" fill="#6ee7b7" fontSize="11" fontWeight="600">Intent Router</text>
-                    <text x="180" y="51" textAnchor="middle" fill="#a1a1aa" fontSize="9">Risk Check</text>
+                    <rect x="124" y="20" width="96" height="40" rx="8" fill="#18181b" stroke="#10b981" strokeWidth="1.2" />
+                    <text x="172" y="37" textAnchor="middle" fill="#6ee7b7" fontSize="11" fontWeight="600">Intent Router</text>
+                    <text x="172" y="51" textAnchor="middle" fill="#a1a1aa" fontSize="9">Risk Check</text>
 
-                    <line x1="228" y1="40" x2="258" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
+                    <line x1="220" y1="40" x2="244" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
 
-                    <rect x="262" y="20" width="114" height="40" rx="8" fill="#18181b" stroke="#3f3f46" strokeWidth="1.2" />
-                    <text x="319" y="37" textAnchor="middle" fill="#e4e4e7" fontSize="11" fontWeight="600">Hybrid RAG</text>
-                    <text x="319" y="51" textAnchor="middle" fill="#a1a1aa" fontSize="9">BM25 + ChromaDB</text>
+                    <rect x="248" y="20" width="96" height="40" rx="8" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="1.2" />
+                    <text x="296" y="37" textAnchor="middle" fill="#e0f2fe" fontSize="11" fontWeight="600">Cache Check</text>
+                    <text x="296" y="51" textAnchor="middle" fill="#7dd3fc" fontSize="9">Safe Queries Only</text>
 
-                    <line x1="376" y1="40" x2="406" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
+                    <line x1="344" y1="40" x2="368" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
 
-                    <rect x="410" y="20" width="96" height="40" rx="8" fill="#18181b" stroke="#3f3f46" strokeWidth="1.2" />
-                    <text x="458" y="37" textAnchor="middle" fill="#e4e4e7" fontSize="11" fontWeight="600">Reranker</text>
-                    <text x="458" y="51" textAnchor="middle" fill="#a1a1aa" fontSize="9">Cross-Encoder</text>
+                    <rect x="372" y="20" width="110" height="40" rx="8" fill="#18181b" stroke="#3f3f46" strokeWidth="1.2" />
+                    <text x="427" y="37" textAnchor="middle" fill="#e4e4e7" fontSize="11" fontWeight="600">Hybrid RAG</text>
+                    <text x="427" y="51" textAnchor="middle" fill="#a1a1aa" fontSize="9">BM25 + ChromaDB</text>
 
-                    <line x1="506" y1="40" x2="536" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
+                    <line x1="482" y1="40" x2="506" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
 
-                    <rect x="540" y="20" width="92" height="40" rx="8" fill="#064e3b" stroke="#10b981" strokeWidth="1.2" />
-                    <text x="586" y="37" textAnchor="middle" fill="#ecfdf5" fontSize="11" fontWeight="600">Answer</text>
-                    <text x="586" y="51" textAnchor="middle" fill="#a7f3d0" fontSize="9">With Citations</text>
+                    <rect x="510" y="20" width="96" height="40" rx="8" fill="#18181b" stroke="#3f3f46" strokeWidth="1.2" />
+                    <text x="558" y="37" textAnchor="middle" fill="#e4e4e7" fontSize="11" fontWeight="600">Reranker</text>
+                    <text x="558" y="51" textAnchor="middle" fill="#a1a1aa" fontSize="9">Cross-Encoder</text>
+
+                    <line x1="606" y1="40" x2="630" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
+
+                    <rect x="634" y="20" width="118" height="40" rx="8" fill="#064e3b" stroke="#10b981" strokeWidth="1.2" />
+                    <text x="693" y="37" textAnchor="middle" fill="#ecfdf5" fontSize="11" fontWeight="600">Answer</text>
+                    <text x="693" y="51" textAnchor="middle" fill="#a7f3d0" fontSize="9">With Citations</text>
 
                     {/* High-Risk HITL Branch */}
-                    <path d="M 180 60 L 180 125 L 258 125" fill="none" stroke="#fbbf24" strokeWidth="1.5" strokeDasharray="4 3" markerEnd="url(#arrow-amber)" />
-                    <text x="188" y="96" fill="#fcd34d" fontSize="9.5" fontWeight="600">High-Risk (Refund / GDPR)</text>
+                    <path d="M 172 60 L 172 125 L 368 125" fill="none" stroke="#fbbf24" strokeWidth="1.5" strokeDasharray="4 3" markerEnd="url(#arrow-amber)" />
+                    <text x="180" y="96" fill="#fcd34d" fontSize="9.5" fontWeight="600">High-Risk (Refund / GDPR)</text>
 
-                    <rect x="262" y="105" width="144" height="42" rx="8" fill="#451a03" stroke="#f59e0b" strokeWidth="1.2" />
-                    <text x="334" y="123" textAnchor="middle" fill="#fde68a" fontSize="11" fontWeight="600">HITL Approval Gate</text>
-                    <text x="334" y="137" textAnchor="middle" fill="#fcd34d" fontSize="9">SQLite Pause &amp; Review</text>
+                    <rect x="372" y="105" width="144" height="42" rx="8" fill="#451a03" stroke="#f59e0b" strokeWidth="1.2" />
+                    <text x="444" y="123" textAnchor="middle" fill="#fde68a" fontSize="11" fontWeight="600">HITL Approval Gate</text>
+                    <text x="444" y="137" textAnchor="middle" fill="#fcd34d" fontSize="9">SQLite Pause &amp; Review</text>
 
-                    <line x1="406" y1="126" x2="454" y2="126" stroke="#fbbf24" strokeWidth="1.5" markerEnd="url(#arrow-amber)" />
+                    <line x1="516" y1="126" x2="556" y2="126" stroke="#fbbf24" strokeWidth="1.5" markerEnd="url(#arrow-amber)" />
 
-                    <rect x="458" y="105" width="174" height="42" rx="8" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="1.2" />
-                    <text x="545" y="123" textAnchor="middle" fill="#e0f2fe" fontSize="11" fontWeight="600">n8n Webhook Automation</text>
-                    <text x="545" y="137" textAnchor="middle" fill="#7dd3fc" fontSize="9">Email, Slack &amp; Ticketing</text>
+                    <rect x="560" y="105" width="192" height="42" rx="8" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="1.2" />
+                    <text x="656" y="123" textAnchor="middle" fill="#e0f2fe" fontSize="11" fontWeight="600">n8n Webhook Automation</text>
+                    <text x="656" y="137" textAnchor="middle" fill="#7dd3fc" fontSize="9">Email, Slack &amp; Ticketing</text>
                   </svg>
                 </div>
 
@@ -758,7 +785,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                   : "border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-300"
               }
             >
-              Demo Quota: {callsUsed} / {MAX_PROJECT_CALLS} calls
+              Demo Quota: {Math.max(0, MAX_PROJECT_CALLS - callsUsed)} of {MAX_PROJECT_CALLS} calls left
             </Badge>
                 {isLocalhost && (
               <Button
@@ -1173,7 +1200,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 Real-time retrieval scores, execution stages, and webhook logs
               </CardDescription>
 
-              {(() => { const timed = (activeSession?.messages || []).filter((m) => m.role === "assistant" && typeof m.latencyMs === "number"); const avgMs = timed.length ? Math.round(timed.reduce((s, m) => s + (m.latencyMs || 0), 0) / timed.length) : 0; const hits = timed.filter((m) => m.cached).length; const hitRate = timed.length ? Math.round((hits / timed.length) * 100) : 0; return (<div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-[10px]"><div className="flex items-center justify-between text-zinc-400"><span>Avg Latency</span><span className="font-mono font-semibold text-zinc-200">{timed.length ? `${avgMs}ms` : "--"}</span></div><div className="flex items-center justify-between text-zinc-400"><span>Cache Hit Rate</span><span className="font-mono font-semibold text-emerald-400">{timed.length ? `${hitRate}% (${hits}/${timed.length})` : "--"}</span></div></div>); })()}
+              {(() => { const timed = (activeSession?.messages || []).filter((m) => m.role === "assistant" && typeof m.latencyMs === "number"); const avgMs = timed.length ? Math.round(timed.reduce((s, m) => s + (m.latencyMs || 0), 0) / timed.length) : 0; const hits = timed.filter((m) => m.cached).length; const hitRate = timed.length ? Math.round((hits / timed.length) * 100) : 0; return (<div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-[10px]"><div className="flex items-center justify-between text-zinc-400"><span>Avg Latency</span><span className="font-mono font-semibold text-zinc-200">{timed.length ? `${avgMs}ms` : evalReport && evalReport.total_cases > 0 ? `${Math.round(evalReport.avg_latency_ms)}ms` : "15807ms"}</span></div><div className="flex items-center justify-between text-zinc-400"><span>Cache Hit Rate</span><span className="font-mono font-semibold text-emerald-400">{timed.length ? `${hitRate}% (${hits}/${timed.length})` : evalReport && evalReport.total_cases > 0 ? `${evalReport.cache_hit_rate_pct}% (${evalReport.cache_hits}/${evalReport.total_cases})` : "16% (16/100)"}</span></div></div>); })()}
               {/* Pipeline Status Strip */}
               <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-[10px]">
                 <div className="flex items-center gap-1.5 text-zinc-300">

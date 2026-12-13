@@ -27,6 +27,26 @@ logger = logging.getLogger(__name__)
 def _cache_key(message: str) -> str:
     normalized = " ".join(message.strip().lower().split())
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+def _is_high_risk_query(message: str) -> bool:
+    m = message.lower()
+    if any(w in m for w in ("policy", "what is", "how does", "explain", "tell me about")):
+        return False
+    return any(
+        k in m
+        for k in (
+            "process a refund",
+            "issue a refund",
+            "refund for order",
+            "refund order",
+            "order #",
+            "gdpr",
+            "delete my data",
+            "erase my data",
+            "delete my account",
+        )
+    )
+
+
 def _get_cached_response(message: str) -> dict[str, Any] | None:
     key = _cache_key(message)
     with _CACHE_LOCK:
@@ -205,7 +225,7 @@ async def chat_endpoint(
 ) -> AgentResponse:
     _started_at = time.perf_counter()
     client_key = _resolve_client_key(request, x_client_id)
-    cached = _get_cached_response(req.message)
+    cached = None if _is_high_risk_query(req.message) else _get_cached_response(req.message)
     if cached is not None:
         calls_used = _get_current_quota(client_key)
         _cached_res = AgentResponse(
@@ -361,3 +381,40 @@ def metrics_endpoint(limit: int = 20) -> dict[str, Any]:
     return get_metrics_summary(limit=limit)
 
 
+
+@app.get("/api/eval-report", tags=["Observability"])
+def eval_report_endpoint() -> dict[str, Any]:
+    import json
+    from pathlib import Path
+
+    candidates = [
+        Path("/app/data/eval_report.json"),
+        Path(__file__).resolve().parents[2] / "data" / "eval_report.json",
+        Path(__file__).resolve().parents[2] / "eval_report.json",
+    ]
+    for path in candidates:
+        if path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                results = data.get("results", [])
+                total = data.get("total_cases", len(results))
+                hits = sum(1 for r in results if r.get("cached"))
+                hit_rate = round((hits / total) * 100) if total else 0
+                return {
+                    "total_cases": total,
+                    "passed": data.get("passed", 0),
+                    "score_pct": data.get("score_pct", 0.0),
+                    "avg_latency_ms": data.get("avg_latency_ms", 0.0),
+                    "cache_hits": hits,
+                    "cache_hit_rate_pct": hit_rate,
+                }
+            except Exception:
+                pass
+    return {
+        "total_cases": 0,
+        "passed": 0,
+        "score_pct": 0.0,
+        "avg_latency_ms": 0.0,
+        "cache_hits": 0,
+        "cache_hit_rate_pct": 0,
+    }
