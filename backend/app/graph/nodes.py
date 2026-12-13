@@ -1,4 +1,4 @@
-import json
+﻿import json
 from typing import Any
 from tenacity import retry, stop_after_attempt, wait_exponential
 from openai import OpenAI
@@ -49,16 +49,17 @@ def _is_already_refunded(order_id: str | None) -> bool:
         return row is not None
 
 
-def _mark_refund_processed(order_id: str | None) -> None:
+def _mark_refund_processed(order_id: str | None) -> bool:
     if not order_id:
-        return
+        return True
     _init_refund_db()
     with sqlite3.connect(_REFUND_DB_PATH) as conn:
-        conn.execute(
+        cur = conn.execute(
             "INSERT OR IGNORE INTO processed_refunds (order_id) VALUES (?)",
             (order_id,),
         )
         conn.commit()
+        return cur.rowcount == 1
 
 
 def _get_llm_client() -> OpenAI:
@@ -274,8 +275,9 @@ def execute_or_respond_node(state: SupportAgentState) -> dict[str, Any]:
 
     action_note = ""
     if action_type in ("refund", "account_delete") and hitl_decision == "approved":
-        if action_type == "refund":
-            _mark_refund_processed(order_id)
+        if action_type == "refund" and not _mark_refund_processed(order_id):
+            dup_msg = f"You already refunded your product for order #{order_id}.{sources_footer}"
+            return {"final_response": dup_msg, "messages": [AIMessage(content=dup_msg)]}
         action_note = f"\n\n[Admin Approved] Action '{action_type}' has been queued for processing."
 
     prompt = f"""
@@ -299,8 +301,9 @@ Provide a clear, polite, well-structured response.
     _re = __import__("re")
     answer = _re.sub(r"(?im)^Subject:.*\n*", "", answer)
     answer = _re.sub(r"(?im)^(Dear|Hello|Hi)\s*(\[[^\]]+\]|Customer|Valued Customer)?,?\s*\n+", "", answer)
-    answer = _re.sub(r"(?ims)\n*(Warm regards|Best regards|Kind regards|Sincerely),?\s*\n.*$", "", answer)
+    answer = _re.sub(r"(?ims)\n*(Warm regards|Best regards|Kind regards|Regards|Sincerely|Thank you),?\s*[\r\n ].*$", "", answer)
     answer = _re.sub(r"\n*---\s*$", "", answer).strip()
+    answer = _re.sub(r"\[(?:Your Company|Company Name|Your Name)\]", "Enterprise Support Team", answer, flags=_re.I)
     final_msg = _sanitize_text(f"{answer}{action_note}{sources_footer}".strip())
     return {
         "final_response": final_msg,

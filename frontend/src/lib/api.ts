@@ -23,6 +23,7 @@ export interface ChatApiResponse {
   interrupt_payload: InterruptPayload | null;
   automation?: Record<string, unknown>;
   api_calls_used?: number;
+  cached?: boolean;
 }
 
 export interface ChatMessage {
@@ -32,6 +33,7 @@ export interface ChatMessage {
   citations?: string[];
   status?: string;
   latencyMs?: number;
+  cached?: boolean;
   timestamp: string;
 }
 

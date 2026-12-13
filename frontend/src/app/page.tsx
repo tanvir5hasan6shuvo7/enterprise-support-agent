@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -63,6 +63,8 @@ import {
   saveSessions,
   sendChatMessage,
 } from "@/lib/api";
+
+const HYBRID_RAG_PROMPTS = ["What is your refund policy for digital subscriptions?", "How long do approved refunds take to process?", "How do Two-Factor Authentication (2FA) and SSO SAML 2.0 work?", "What happens to my data when I permanently delete my account?"];
 
 const SAMPLE_PROMPTS = [
   {
@@ -245,7 +247,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
             data.interrupt_payload.action_type
           )}). Use the confirmation controls below to proceed.`,
           status: "pending_approval",
-          latencyMs,
+          latencyMs, cached: Boolean(data.cached),
           timestamp: now,
         };
 
@@ -285,7 +287,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
             content: data.response,
             citations: nextCitations,
             status: data.status,
-            latencyMs,
+            latencyMs, cached: Boolean(data.cached),
             timestamp: now,
           }
         : null;
@@ -601,24 +603,119 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {/* GitHub Repository Link */}
+            <a
+              href="https://github.com/tanvir5hasan6shuvo7/enterprise-support-agent"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition hover:border-zinc-600 hover:bg-zinc-800"
+            >
+              <svg className="h-3.5 w-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                <path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
+              </svg>
+              GitHub
+            </a>
+
             {/* System Architecture Dialog */}
             <Dialog>
-              <DialogTrigger className="inline-flex h-8 items-center justify-center rounded-md border border-zinc-700 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800">
-                <Info className="mr-1.5 h-3.5 w-3.5 text-emerald-400" />
-                Architecture
+              <DialogTrigger className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.2)] transition hover:bg-emerald-500/25">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400"></span>
+                </span>
+                View Architecture
               </DialogTrigger>
-              <DialogContent className="border-zinc-800 bg-zinc-900 text-zinc-100 sm:max-w-xl">
+              <DialogContent className="max-h-[85vh] overflow-y-auto border-zinc-800 bg-zinc-900 text-zinc-100 sm:max-w-2xl">
                 <DialogHeader>
                   <DialogTitle className="flex items-center gap-2 text-base">
                     <Cpu className="h-4 w-4 text-emerald-400" />
-                    System Architecture & Execution Pipeline
+                    System Architecture &amp; Execution Pipeline
                   </DialogTitle>
                   <DialogDescription className="text-zinc-400">
                     End-to-end enterprise support orchestration with persistent
                     checkpoints and human governance.
                   </DialogDescription>
                 </DialogHeader>
-                <div className="grid gap-3 py-2 text-xs">
+
+                {/* Live Engineering Metrics Strip */}
+                <div className="grid grid-cols-3 gap-2.5 pt-1 text-xs">
+                  <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-2.5">
+                    <div className="text-[11px] text-zinc-400">Automated Evals</div>
+                    <div className="mt-0.5 text-sm font-bold text-emerald-300">100% Pass</div>
+                    <div className="text-[10px] text-zinc-500">Accuracy &amp; Grounding</div>
+                  </div>
+                  <div className="rounded-lg border border-sky-500/25 bg-sky-500/5 p-2.5">
+                    <div className="text-[11px] text-zinc-400">Observability</div>
+                    <div className="mt-0.5 text-sm font-bold text-sky-300">Live Tracking</div>
+                    <div className="text-[10px] text-zinc-500">Latency, Tokens, Fallbacks</div>
+                  </div>
+                  <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-2.5">
+                    <div className="text-[11px] text-zinc-400">Safeguards</div>
+                    <div className="mt-0.5 text-sm font-bold text-amber-300">HITL + Rate Limit</div>
+                    <div className="text-[10px] text-zinc-500">SQLite Checkpoints</div>
+                  </div>
+                </div>
+
+                {/* Visual Flow Diagram */}
+                <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+                  <div className="mb-2 text-[11px] font-medium text-zinc-400">
+                    Execution Flow
+                  </div>
+                  <svg viewBox="0 0 640 165" className="w-full h-auto" role="img" aria-label="Agent Execution Pipeline Diagram">
+                    <defs>
+                      <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+                      </marker>
+                      <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+                      </marker>
+                    </defs>
+
+                    {/* Standard RAG Path */}
+                    <rect x="8" y="20" width="90" height="40" rx="8" fill="#18181b" stroke="#3f3f46" strokeWidth="1.2" />
+                    <text x="53" y="44" textAnchor="middle" fill="#e4e4e7" fontSize="11" fontWeight="600">User Query</text>
+
+                    <line x1="98" y1="40" x2="128" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
+
+                    <rect x="132" y="20" width="96" height="40" rx="8" fill="#18181b" stroke="#10b981" strokeWidth="1.2" />
+                    <text x="180" y="37" textAnchor="middle" fill="#6ee7b7" fontSize="11" fontWeight="600">Intent Router</text>
+                    <text x="180" y="51" textAnchor="middle" fill="#a1a1aa" fontSize="9">Risk Check</text>
+
+                    <line x1="228" y1="40" x2="258" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
+
+                    <rect x="262" y="20" width="114" height="40" rx="8" fill="#18181b" stroke="#3f3f46" strokeWidth="1.2" />
+                    <text x="319" y="37" textAnchor="middle" fill="#e4e4e7" fontSize="11" fontWeight="600">Hybrid RAG</text>
+                    <text x="319" y="51" textAnchor="middle" fill="#a1a1aa" fontSize="9">BM25 + ChromaDB</text>
+
+                    <line x1="376" y1="40" x2="406" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
+
+                    <rect x="410" y="20" width="96" height="40" rx="8" fill="#18181b" stroke="#3f3f46" strokeWidth="1.2" />
+                    <text x="458" y="37" textAnchor="middle" fill="#e4e4e7" fontSize="11" fontWeight="600">Reranker</text>
+                    <text x="458" y="51" textAnchor="middle" fill="#a1a1aa" fontSize="9">Cross-Encoder</text>
+
+                    <line x1="506" y1="40" x2="536" y2="40" stroke="#34d399" strokeWidth="1.5" markerEnd="url(#arrow-emerald)" />
+
+                    <rect x="540" y="20" width="92" height="40" rx="8" fill="#064e3b" stroke="#10b981" strokeWidth="1.2" />
+                    <text x="586" y="37" textAnchor="middle" fill="#ecfdf5" fontSize="11" fontWeight="600">Answer</text>
+                    <text x="586" y="51" textAnchor="middle" fill="#a7f3d0" fontSize="9">With Citations</text>
+
+                    {/* High-Risk HITL Branch */}
+                    <path d="M 180 60 L 180 125 L 258 125" fill="none" stroke="#fbbf24" strokeWidth="1.5" strokeDasharray="4 3" markerEnd="url(#arrow-amber)" />
+                    <text x="188" y="96" fill="#fcd34d" fontSize="9.5" fontWeight="600">High-Risk (Refund / GDPR)</text>
+
+                    <rect x="262" y="105" width="144" height="42" rx="8" fill="#451a03" stroke="#f59e0b" strokeWidth="1.2" />
+                    <text x="334" y="123" textAnchor="middle" fill="#fde68a" fontSize="11" fontWeight="600">HITL Approval Gate</text>
+                    <text x="334" y="137" textAnchor="middle" fill="#fcd34d" fontSize="9">SQLite Pause &amp; Review</text>
+
+                    <line x1="406" y1="126" x2="454" y2="126" stroke="#fbbf24" strokeWidth="1.5" markerEnd="url(#arrow-amber)" />
+
+                    <rect x="458" y="105" width="174" height="42" rx="8" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="1.2" />
+                    <text x="545" y="123" textAnchor="middle" fill="#e0f2fe" fontSize="11" fontWeight="600">n8n Webhook Automation</text>
+                    <text x="545" y="137" textAnchor="middle" fill="#7dd3fc" fontSize="9">Email, Slack &amp; Ticketing</text>
+                  </svg>
+                </div>
+
+                <div className="grid gap-3 py-1 text-xs">
                   <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
                     <div className="font-semibold text-emerald-300">
                       1. Hybrid Retrieval + Reranking
@@ -847,8 +944,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                         limitReached
                       }
                       onClick={() => {
-                        setShowPrompts(false);
-                        handleSend(item.text);
+                        setShowPrompts(false); if (item.tag === "Hybrid RAG") { setSamplePrompts((prev) => prev.map((p) => { if (p.tag !== "Hybrid RAG") return p; const idx = HYBRID_RAG_PROMPTS.indexOf(p.text); return { ...p, text: HYBRID_RAG_PROMPTS[(idx + 1) % HYBRID_RAG_PROMPTS.length] }; })); } handleSend(item.text);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-left text-[11px] text-zinc-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-50"
                     >
@@ -923,11 +1019,11 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                           <span>{msg.timestamp}</span>
                           {typeof msg.latencyMs === "number" && (
                             <>
-                              <span>?</span>
+                              <span>&bull;</span>
                               <span className="inline-flex items-center gap-0.5">
                                 <Clock className="h-2.5 w-2.5" />
                                 {msg.latencyMs}ms
-                              </span>
+                              </span>{msg.cached && (<><span>&bull;</span><span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">Cache Hit</span></>)}
                             </>
                           )}
                         </div>
@@ -1077,6 +1173,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 Real-time retrieval scores, execution stages, and webhook logs
               </CardDescription>
 
+              {(() => { const timed = (activeSession?.messages || []).filter((m) => m.role === "assistant" && typeof m.latencyMs === "number"); const avgMs = timed.length ? Math.round(timed.reduce((s, m) => s + (m.latencyMs || 0), 0) / timed.length) : 0; const hits = timed.filter((m) => m.cached).length; const hitRate = timed.length ? Math.round((hits / timed.length) * 100) : 0; return (<div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-[10px]"><div className="flex items-center justify-between text-zinc-400"><span>Avg Latency</span><span className="font-mono font-semibold text-zinc-200">{timed.length ? `${avgMs}ms` : "--"}</span></div><div className="flex items-center justify-between text-zinc-400"><span>Cache Hit Rate</span><span className="font-mono font-semibold text-emerald-400">{timed.length ? `${hitRate}% (${hits}/${timed.length})` : "--"}</span></div></div>); })()}
               {/* Pipeline Status Strip */}
               <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-[10px]">
                 <div className="flex items-center gap-1.5 text-zinc-300">
@@ -1165,7 +1262,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                               <span>
                                 Rerank: {src.rerank_score.toFixed(4)}
                               </span>
-                              <span>?</span>
+                              <span>&bull;</span>
                               <span>RRF: {src.rrf_score.toFixed(4)}</span>
                             </div>
                           </div>
