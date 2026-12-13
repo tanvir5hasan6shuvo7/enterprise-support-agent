@@ -266,6 +266,15 @@ def _init_live_eval_db() -> None:
         conn.execute(
             "INSERT OR IGNORE INTO live_eval_stats (id, total_calls, passed_calls) VALUES (1, 0, 0)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS live_eval_latencies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cached INTEGER NOT NULL,
+                latency_ms REAL NOT NULL
+            )
+            """
+        )
         conn.commit()
 
 
@@ -294,9 +303,23 @@ def _record_live_eval(passed: bool, latency_ms: float = 0.0, cached: bool = Fals
                         lat if cached else 0.0,
                     ),
                 )
+                conn.execute(
+                    "INSERT INTO live_eval_latencies (cached, latency_ms) VALUES (?, ?)",
+                    (1 if cached else 0, lat),
+                )
                 conn.commit()
     except Exception:
         logging.getLogger(__name__).exception("Failed to record live eval stats")
+
+
+def _percentile(sorted_vals: list[float], pct: float) -> float | None:
+    if not sorted_vals:
+        return None
+    idx = (len(sorted_vals) - 1) * (pct / 100.0)
+    lo = int(idx)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = idx - lo
+    return round(sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac, 2)
 
 
 def _get_live_eval_stats() -> dict[str, Any]:
@@ -309,6 +332,9 @@ def _get_live_eval_stats() -> dict[str, Any]:
                 FROM live_eval_stats WHERE id = 1
                 """
             ).fetchone()
+            lat_rows = conn.execute("SELECT cached, latency_ms FROM live_eval_latencies").fetchall()
+        cold_vals = sorted(float(r[1]) for r in lat_rows if not r[0])
+        warm_vals = sorted(float(r[1]) for r in lat_rows if r[0])
         total = int(row[0]) if row else 0
         passed = int(row[1]) if row else 0
         cold_calls = int(row[2]) if row else 0
@@ -322,6 +348,10 @@ def _get_live_eval_stats() -> dict[str, Any]:
             "live_pass_rate_pct": rate,
             "live_cold_calls": cold_calls,
             "live_cold_latency_sum_ms": cold_sum,
+            "live_cold_p50_ms": _percentile(cold_vals, 50),
+            "live_cold_p95_ms": _percentile(cold_vals, 95),
+            "live_warm_p50_ms": _percentile(warm_vals, 50),
+            "live_warm_p95_ms": _percentile(warm_vals, 95),
             "live_warm_calls": warm_calls,
             "live_warm_latency_sum_ms": warm_sum,
         }
@@ -654,6 +684,10 @@ def eval_report_endpoint() -> dict[str, Any]:
                     "cache_hit_rate_pct": hit_rate,
                     "combined_cold_avg_latency_ms": comb_cold_avg,
                     "combined_warm_avg_latency_ms": comb_warm_avg,
+                    "cold_p50_latency_ms": live.get("live_cold_p50_ms") or _percentile(sorted(cold_lats), 50) or comb_cold_avg,
+                    "cold_p95_latency_ms": live.get("live_cold_p95_ms") or _percentile(sorted(cold_lats), 95) or comb_cold_avg,
+                    "warm_p50_latency_ms": live.get("live_warm_p50_ms") or _percentile(sorted(warm_lats), 50) or comb_warm_avg,
+                    "warm_p95_latency_ms": live.get("live_warm_p95_ms") or _percentile(sorted(warm_lats), 95) or comb_warm_avg,
                     "combined_cache_hits": comb_hits,
                     "combined_total_calls": comb_total,
                     "combined_cache_hit_rate_pct": comb_hit_rate,

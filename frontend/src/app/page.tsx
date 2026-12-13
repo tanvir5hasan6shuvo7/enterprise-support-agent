@@ -132,6 +132,10 @@ export default function EnterpriseSupportDashboard() {
     combined_cache_hits?: number;
     combined_total_calls?: number;
     combined_cache_hit_rate_pct?: number;
+    cold_p50_latency_ms?: number;
+    cold_p95_latency_ms?: number;
+    warm_p50_latency_ms?: number;
+    warm_p95_latency_ms?: number;
   } | null>(null);
 
   const refreshEvalReport = () => {
@@ -1282,6 +1286,12 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                   evalReport?.combined_warm_avg_latency_ms ??
                   evalReport?.warm_avg_latency_ms ??
                   43;
+                const fmtMs = (ms: number) =>
+                  ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+                const coldP50 = evalReport?.cold_p50_latency_ms ?? coldMs;
+                const coldP95 = evalReport?.cold_p95_latency_ms ?? coldMs;
+                const warmP50 = evalReport?.warm_p50_latency_ms ?? warmMs;
+                const warmP95 = evalReport?.warm_p95_latency_ms ?? warmMs;
                 const coldText =
                   coldMs >= 1000
                     ? `${(coldMs / 1000).toFixed(1)}s`
@@ -1310,6 +1320,9 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                       <div className="mt-0.5 tabular-nums text-xs font-semibold text-zinc-100">
                         {coldText}
                       </div>
+                      <div className="mt-0.5 tabular-nums text-[10px] text-zinc-500">
+                        p50 {fmtMs(coldP50)} · p95 {fmtMs(coldP95)}
+                      </div>
                     </div>
                     <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/90 px-2.5 py-2">
                       <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
@@ -1317,6 +1330,9 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                       </div>
                       <div className="mt-0.5 tabular-nums text-xs font-semibold text-emerald-400">
                         {warmText}
+                      </div>
+                      <div className="mt-0.5 tabular-nums text-[10px] text-zinc-500">
+                        p50 {fmtMs(warmP50)} · p95 {fmtMs(warmP95)}
                       </div>
                     </div>
                     <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/90 px-2.5 py-2">
