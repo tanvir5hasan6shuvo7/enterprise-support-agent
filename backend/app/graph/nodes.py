@@ -110,17 +110,58 @@ def _sanitize_text(val: str) -> str:
 )
 def _call_groq_with_retry(prompt: str) -> str:
     client = _get_llm_client()
-    response = client.chat.completions.create(
-        model=settings.groq_model,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.2,
-        max_tokens=900,
+    candidate_models = list(
+        dict.fromkeys(
+            [
+                settings.groq_model,
+                "openai/gpt-oss-120b",
+                "qwen/qwen3.8-27b",
+            ]
+        )
     )
-    text = _sanitize_text((response.choices[0].message.content or "").strip())
-    if not text:
-        raise ValueError("Empty LLM response")
-    return text
-
+    last_exc: Exception | None = None
+    _re = __import__("re")
+    for model_name in candidate_models:
+        try:
+            response = client.chat.completions.create(
+                model=model_name,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2,
+                max_tokens=900,
+            )
+            raw_text = (response.choices[0].message.content or "").strip()
+            raw_text = _re.sub(r"<think>[\s\S]*?</think>", "", raw_text, flags=_re.I).strip()
+            text = _sanitize_text(raw_text)
+            if not text:
+                raise ValueError(f"Empty LLM response from {model_name}")
+            return text
+        except Exception as exc:
+            last_exc = exc
+            err_str = str(exc).lower()
+            if any(
+                k in err_str
+                for k in (
+                    "429",
+                    "404",
+                    "503",
+                    "rate_limit",
+                    "rate limit",
+                    "does not exist",
+                    "not found",
+                    "decommissioned",
+                    "overloaded",
+                )
+            ):
+                __import__("logging").getLogger(__name__).warning(
+                    "Groq model %s unavailable (%s); trying next fallback model.",
+                    model_name,
+                    type(exc).__name__,
+                )
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("No Groq model succeeded")
 
 def _generate_text(prompt: str, state: SupportAgentState) -> tuple[str, int]:
     """Generate text via Groq API with tenacity retries and safe fallback."""
@@ -128,7 +169,8 @@ def _generate_text(prompt: str, state: SupportAgentState) -> tuple[str, int]:
     try:
         text = _call_groq_with_retry(prompt)
         return text, current_calls + 1
-    except Exception:
+    except Exception as exc:
+        __import__("logging").getLogger(__name__).warning("Groq _generate_text failed: %s", exc)
         return "", current_calls + 1
 
 
@@ -217,6 +259,20 @@ Reply ONLY with JSON: {{"action": "none" | "refund" | "account_delete", "reason"
     except Exception:
         action = "none"
 
+    if action == "none":
+        _low = latest_text.lower()
+        _is_policy_q = any(
+            w in _low
+            for w in ("policy", "what is", "how long", "how does", "explain", "tell me about", "rules")
+        )
+        if not _is_policy_q:
+            if any(k in _low for k in ("delete my account", "close my account", "gdpr", "erase my data", "remove my account")):
+                action = "account_delete"
+                reason = reason or "Account deletion request detected by safety guard"
+            elif any(k in _low for k in ("want a refund", "refund for order", "refund my order", "process a refund", "issue a refund", "request a refund")):
+                action = "refund"
+                reason = reason or "Refund execution request detected by safety guard"
+
     requires_hitl = action in ("refund", "account_delete")
     return {
         "requires_hitl": requires_hitl,
@@ -297,7 +353,9 @@ Provide a clear, polite, well-structured response.
 """
     answer, calls = _generate_text(prompt, state)
     if not answer and action_type in ("refund", "account_delete") and hitl_decision == "approved":
-        answer = f"Your {action_type.replace('_', ' ')} request has been reviewed and approved by our support supervisor. Please allow standard processing time as outlined in our policy below."
+        answer = f"Your {action_type.replace('_', ' ')} request has been reviewed and approved by our support supervisor and is now queued for processing."
+    elif not answer.strip():
+        raise RuntimeError("LLM_SERVICE_UNAVAILABLE")
     _re = __import__("re")
     answer = _re.sub(r"(?im)^Subject:.*\n*", "", answer)
     answer = _re.sub(r"(?im)^(Dear|Hello|Hi)\s*(\[[^\]]+\]|Customer|Valued Customer)?,?\s*\n+", "", answer)
