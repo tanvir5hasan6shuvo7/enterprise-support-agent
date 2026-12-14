@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -636,7 +636,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                   variant="outline"
                   className="border-emerald-500/30 bg-emerald-500/10 text-[11px] text-emerald-300"
                 >
-                  Production-Style
+                  Live Sandbox
                 </Badge>
               </div>
               <p className="text-xs text-zinc-400">
@@ -675,11 +675,11 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                     <Cpu className="h-4 w-4 text-emerald-400" />
                     System Architecture &amp; Execution Pipeline
                     <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-[10px] font-medium text-emerald-300">
-                      Production-Style
+                      Live Architecture
                     </Badge>
                   </DialogTitle>
                   <DialogDescription className="text-xs text-zinc-400">
-                    Demo: SQLite + free-tier LLM • Production: Postgres + paid API
+                    Sandbox: Single-Node SQLite • Production Target: PostgreSQL + Dedicated LLM Inference
                   </DialogDescription>
                 </DialogHeader>
 
