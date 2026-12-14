@@ -669,16 +669,16 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 </span>
                 View Architecture
               </DialogTrigger>
-              <DialogContent className="w-[95vw] max-w-[95vw] max-h-[88dvh] overflow-y-auto overflow-x-hidden border-zinc-800 bg-zinc-900 p-4 text-zinc-100 sm:max-w-3xl sm:p-6">
-                <DialogHeader>
-                  <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
+              <DialogContent className="!w-[92vw] !max-w-[92vw] max-h-[85dvh] overflow-y-auto overflow-x-hidden border-zinc-800 bg-zinc-900 p-3.5 text-zinc-100 sm:!max-w-3xl sm:p-6">
+                <DialogHeader className="min-w-0 pr-6 text-left">
+                  <DialogTitle className="flex flex-wrap items-center gap-1.5 text-sm sm:text-base break-words">
                     <Cpu className="h-4 w-4 text-emerald-400" />
                     System Architecture &amp; Execution Pipeline
                     <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-[10px] font-medium text-emerald-300">
                       Live Architecture
                     </Badge>
                   </DialogTitle>
-                  <DialogDescription className="text-xs text-zinc-400">
+                  <DialogDescription className="text-xs text-zinc-400 break-words whitespace-normal">
                     Sandbox: Single-Node SQLite • Production Target: PostgreSQL + Dedicated LLM Inference
                   </DialogDescription>
                 </DialogHeader>
@@ -1317,7 +1317,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                       <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
                         Cold RAG
                       </div>
-                      <div className="mt-0.5 tabular-nums text-xs font-semibold text-zinc-100">
+                      <div className="mt-0.5 tabular-nums text-xs font-semibold text-amber-400">
                         {coldText}
                       </div>
                       <div className="mt-0.5 tabular-nums text-[10px] text-zinc-500">
