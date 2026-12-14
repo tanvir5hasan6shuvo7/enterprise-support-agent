@@ -669,7 +669,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 </span>
                 View Architecture
               </DialogTrigger>
-              <DialogContent className="!w-[92vw] !max-w-[92vw] max-h-[85dvh] overflow-y-auto overflow-x-hidden border-zinc-800 bg-zinc-900 p-3.5 text-zinc-100 sm:!max-w-3xl sm:p-6">
+              <DialogContent className="!flex !flex-col gap-3 !w-[92vw] !max-w-[92vw] max-h-[85dvh] overflow-y-auto overflow-x-hidden border-zinc-800 bg-zinc-900 p-3.5 text-zinc-100 sm:!max-w-3xl sm:p-6">
                 <DialogHeader className="min-w-0 pr-6 text-left">
                   <DialogTitle className="flex flex-wrap items-center gap-1.5 text-sm sm:text-base break-words">
                     <Cpu className="h-4 w-4 text-emerald-400" />
@@ -716,12 +716,12 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 </div>
 
                 {/* Visual Flow Diagram */}
-                <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+                <div className="w-full min-w-0 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
                   <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-zinc-400">
                     <span>Execution Flow</span>
                     <span className="text-[10px] text-zinc-500 sm:hidden">Swipe horizontally →</span>
                   </div>
-                  <div className="overflow-x-auto pb-1">
+                  <div className="w-full overflow-x-auto pb-1">
                     <svg viewBox="0 0 780 205" className="h-auto w-full min-w-[620px] sm:min-w-0" role="img" aria-label="Agent Execution Pipeline Diagram">
                       <defs>
                         <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -820,7 +820,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 </div>
 
                 <div className="grid gap-3 py-1 text-xs">
-                  <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+                  <div className="w-full min-w-0 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
                     <div className="font-semibold text-emerald-300">
                       1. Hybrid Retrieval + Reranking
                     </div>
@@ -830,7 +830,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                       Cross-Encoder reranker for grounded citations.
                     </p>
                   </div>
-                  <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+                  <div className="w-full min-w-0 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
                     <div className="font-semibold text-amber-300">
                       2. LangGraph Human-in-the-Loop (HITL)
                     </div>
@@ -840,7 +840,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                       supervisor approves or rejects.
                     </p>
                   </div>
-                  <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+                  <div className="w-full min-w-0 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
                     <div className="font-semibold text-sky-300">
                       3. Event-Driven n8n Webhooks
                     </div>
@@ -1081,7 +1081,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                       {msg.role !== "user" && (
                         <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900 text-emerald-400">
                           {msg.role === "system" ? (
-                            <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+                            <ShieldAlert className="h-3.5 w-3.5 text-emerald-400" />
                           ) : (
                             <Bot className="h-3.5 w-3.5" />
                           )}
@@ -1317,7 +1317,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                       <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
                         Cold RAG
                       </div>
-                      <div className="mt-0.5 tabular-nums text-xs font-semibold text-amber-400">
+                      <div className="mt-0.5 tabular-nums text-xs font-semibold text-emerald-400">
                         {coldText}
                       </div>
                       <div className="mt-0.5 tabular-nums text-[10px] text-zinc-500">
@@ -1397,7 +1397,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                   <span>Hybrid RAG</span>
                 </div>
                 <div className="flex items-center gap-1.5 text-zinc-300">
-                  <GitBranch className="h-3.5 w-3.5 text-amber-400" />
+                  <GitBranch className="h-3.5 w-3.5 text-emerald-400" />
                   <span>
                     {pendingInterrupt ? "HITL Paused" : "Graph Ready"}
                   </span>
