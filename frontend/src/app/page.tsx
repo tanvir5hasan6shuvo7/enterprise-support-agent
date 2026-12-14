@@ -622,7 +622,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       {/* Top Enterprise Header */}
       <header className="sticky top-0 z-20 border-b border-zinc-800/90 bg-zinc-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 sm:gap-4 sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
               <Bot className="h-5 w-5" />
@@ -669,7 +669,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
                 </span>
                 View Architecture
               </DialogTrigger>
-              <DialogContent className="max-h-[85vh] overflow-y-auto border-zinc-800 bg-zinc-900 text-zinc-100 sm:max-w-3xl">
+              <DialogContent className="w-[95vw] max-w-[95vw] max-h-[88dvh] overflow-y-auto overflow-x-hidden border-zinc-800 bg-zinc-900 p-4 text-zinc-100 sm:max-w-3xl sm:p-6">
                 <DialogHeader>
                   <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
                     <Cpu className="h-4 w-4 text-emerald-400" />
@@ -882,11 +882,11 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
       </header>
 
       {/* 3-Column Enterprise Workspace */}
-      <main className="mx-auto grid max-w-[1440px] grid-cols-1 gap-5 px-5 py-5 lg:grid-cols-12">
+      <main className="mx-auto grid max-w-[1440px] grid-cols-1 gap-4 px-3.5 py-3.5 sm:gap-5 sm:px-5 sm:py-5 lg:grid-cols-12">
         {/* Column 1: Chat History Sidebar (3 cols) */}
         {isHistoryOpen && (
         <aside className="lg:col-span-3">
-          <Card className="flex h-[calc(100vh-116px)] flex-col gap-0 py-0 border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
+          <Card className="flex min-h-[520px] lg:h-[calc(100vh-116px)] flex-col gap-0 py-0 border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
             <CardHeader className="px-4 pt-3 pb-2">
               <div className="flex items-center justify-between">
                 <CardTitle className="flex items-center gap-2 text-sm font-medium text-zinc-200">
@@ -989,7 +989,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
         {/* Column 2: Active Conversation & Clean HITL Confirmation (5 cols) */}
 
         <section className={`flex flex-col gap-4 ${isHistoryOpen ? "lg:col-span-5" : "lg:col-span-8"}`}>
-          <Card className="flex h-[calc(100vh-116px)] flex-col gap-0 py-0 border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
+          <Card className="flex min-h-[520px] lg:h-[calc(100vh-116px)] flex-col gap-0 py-0 border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
             <CardHeader className="px-4 pt-3 pb-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -1267,7 +1267,7 @@ const remainingCalls = Math.max(0, MAX_PROJECT_CALLS - callsUsed);
 
         {/* Column 3: Live Pipeline Trace, RAG Evidence & n8n Audit Logs (4 cols) */}
         <aside className="lg:col-span-4">
-          <Card className="flex h-[calc(100vh-116px)] flex-col gap-0 py-0 border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
+          <Card className="flex min-h-[520px] lg:h-[calc(100vh-116px)] flex-col gap-0 py-0 border-zinc-800/90 bg-zinc-900/50 text-zinc-100">
             <CardHeader className="px-4 pt-3 pb-2">
               <CardTitle className="flex items-center gap-2 text-sm font-semibold">
                 <Activity className="h-4 w-4 text-emerald-400" />
