@@ -1,23 +1,30 @@
-﻿import os
+"""Request trace & cost observability (data/observability.db)."""
+import os
 import sqlite3
 import threading
 import time
-from pathlib import Path
 from typing import Any
 
-_METRICS_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "observability.db"
+from app.config import settings
+from app.db import connect
+from app.logging_config import get_request_id
+
 _METRICS_LOCK = threading.Lock()
 _DEFAULT_COST_PER_CALL_USD = float(os.getenv("ESTIMATED_COST_PER_CALL_USD", "0.0005"))
 
 
+def _db_path():
+    return settings.data_path("observability.db")
+
+
 def init_metrics_db() -> None:
-    _METRICS_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(_METRICS_DB_PATH) as conn:
+    with connect(_db_path()) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS request_traces (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp REAL NOT NULL,
+                request_id TEXT NOT NULL DEFAULT '',
                 endpoint TEXT NOT NULL,
                 thread_id TEXT NOT NULL,
                 status TEXT NOT NULL,
@@ -29,7 +36,9 @@ def init_metrics_db() -> None:
             )
             """
         )
-        conn.commit()
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(request_traces)").fetchall()}
+        if "request_id" not in cols:
+            conn.execute("ALTER TABLE request_traces ADD COLUMN request_id TEXT NOT NULL DEFAULT ''")
 
 
 def record_trace(
@@ -42,21 +51,28 @@ def record_trace(
     interrupt_triggered: bool = False,
     llm_calls: int = 1,
     error_detail: str | None = None,
+    request_id: str | None = None,
 ) -> None:
-    cost = 0.0 if cache_hit or status == "error" else round(max(0, llm_calls) * _DEFAULT_COST_PER_CALL_USD, 6)
+    req_id = request_id if request_id is not None else get_request_id()
+    cost = (
+        0.0
+        if cache_hit or status == "error"
+        else round(max(0, llm_calls) * _DEFAULT_COST_PER_CALL_USD, 6)
+    )
     with _METRICS_LOCK:
         init_metrics_db()
-        with sqlite3.connect(_METRICS_DB_PATH) as conn:
+        with connect(_db_path()) as conn:
             conn.execute(
                 """
                 INSERT INTO request_traces (
-                    timestamp, endpoint, thread_id, status, latency_ms,
+                    timestamp, request_id, endpoint, thread_id, status, latency_ms,
                     cache_hit, interrupt_triggered, estimated_cost_usd, error_detail
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     time.time(),
+                    req_id,
                     endpoint,
                     thread_id,
                     status,
@@ -67,13 +83,12 @@ def record_trace(
                     error_detail,
                 ),
             )
-            conn.commit()
 
 
 def get_metrics_summary(limit: int = 20) -> dict[str, Any]:
     with _METRICS_LOCK:
         init_metrics_db()
-        with sqlite3.connect(_METRICS_DB_PATH) as conn:
+        with connect(_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             agg = conn.execute(
                 """
@@ -91,7 +106,7 @@ def get_metrics_summary(limit: int = 20) -> dict[str, Any]:
             rows = conn.execute(
                 """
                 SELECT
-                    id, timestamp, endpoint, thread_id, status, latency_ms,
+                    id, timestamp, request_id, endpoint, thread_id, status, latency_ms,
                     cache_hit, interrupt_triggered, estimated_cost_usd, error_detail
                 FROM request_traces
                 ORDER BY id DESC
@@ -105,6 +120,7 @@ def get_metrics_summary(limit: int = 20) -> dict[str, Any]:
     traces = [
         {
             "id": r["id"],
+            "request_id": r["request_id"],
             "endpoint": r["endpoint"],
             "thread_id": r["thread_id"],
             "status": r["status"],

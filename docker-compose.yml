@@ -1,4 +1,4 @@
-﻿services:
+services:
   backend:
     build:
       context: ./backend
@@ -9,7 +9,34 @@
     env_file:
       - ./backend/.env
     environment:
+      - DATA_DIR=/app/data
       - SQLITE_CHECKPOINT_PATH=/app/data/checkpoints.sqlite
+      - CHROMA_PERSIST_DIR=/app/data/chroma_db
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      - DEMO_MODE=${DEMO_MODE:-true}
     volumes:
       - ./data:/app/data
+      - ./evals:/app/evals:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+        NEXT_PUBLIC_MAX_CALLS_PER_PROJECT: ${NEXT_PUBLIC_MAX_CALLS_PER_PROJECT:-5}
+        NEXT_PUBLIC_SANDBOX_DEMO_TOKEN: ${NEXT_PUBLIC_SANDBOX_DEMO_TOKEN:-}
+    container_name: support-agent-frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
     restart: unless-stopped

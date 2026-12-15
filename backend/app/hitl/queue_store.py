@@ -1,17 +1,19 @@
-﻿import json
+import json
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
+
 from app.config import settings
+from app.db import connect
 
 
 class HITLQueueStore:
     def __init__(self, db_path: str | None = None) -> None:
-        self._db_path = db_path or settings.sqlite_checkpoint_path
+        self._db_path = db_path or settings.checkpoint_path
         self._init_table()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        conn = connect(self._db_path)
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -30,7 +32,6 @@ class HITLQueueStore:
                 )
                 """
             )
-            conn.commit()
 
     def upsert_pending(self, thread_id: str, action_type: str, payload: dict[str, Any]) -> None:
         now = datetime.now(timezone.utc).isoformat()
@@ -47,7 +48,6 @@ class HITLQueueStore:
                 """,
                 (thread_id, action_type, json.dumps(payload), now, now),
             )
-            conn.commit()
 
     def mark_resolved(self, thread_id: str, approved: bool, reviewer_note: str = "") -> None:
         now = datetime.now(timezone.utc).isoformat()
@@ -61,7 +61,32 @@ class HITLQueueStore:
                 """,
                 (status, reviewer_note, now, thread_id),
             )
-            conn.commit()
+
+    def get_item(self, thread_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            r = conn.execute(
+                """
+                SELECT thread_id, action_type, payload_json, status, reviewer_note, created_at, updated_at
+                FROM hitl_queue
+                WHERE thread_id = ?
+                """,
+                (thread_id,),
+            ).fetchone()
+        if not r:
+            return None
+        try:
+            payload = json.loads(r["payload_json"])
+        except Exception:
+            payload = {}
+        return {
+            "thread_id": r["thread_id"],
+            "action_type": r["action_type"],
+            "payload": payload,
+            "status": r["status"],
+            "reviewer_note": r["reviewer_note"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
 
     def list_pending(self) -> list[dict[str, Any]]:
         with self._connect() as conn:
@@ -102,3 +127,8 @@ def get_hitl_queue_store() -> HITLQueueStore:
     if _queue_store is None:
         _queue_store = HITLQueueStore()
     return _queue_store
+
+
+def reset_hitl_queue_store() -> None:
+    global _queue_store
+    _queue_store = None

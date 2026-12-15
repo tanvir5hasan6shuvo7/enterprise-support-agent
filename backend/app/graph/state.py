@@ -1,4 +1,5 @@
-﻿from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
+
 from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
 
@@ -15,6 +16,8 @@ class SupportAgentState(TypedDict, total=False):
     requires_hitl: bool
     action_type: Literal["none", "refund", "account_delete"]
     action_payload: dict[str, Any]
-    hitl_decision: Literal["approved", "rejected"]
+    order_id: str | None
+    precheck_response: str | None
+    hitl_decision: Literal["approved", "rejected"] | None
     final_response: str
     api_call_count: int

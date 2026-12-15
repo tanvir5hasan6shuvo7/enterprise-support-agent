@@ -1,71 +1,56 @@
-﻿import json
+import json
+import logging
+import re
+from collections.abc import Iterator
 from typing import Any
-from tenacity import retry, stop_after_attempt, wait_exponential
-from openai import OpenAI
+
 from langchain_core.messages import AIMessage
 from langgraph.types import interrupt
+from openai import OpenAI
+from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
+
 from app.config import settings
 from app.graph.state import SupportAgentState
+from app.intent import is_policy_question, keyword_action
 from app.rag.hybrid_retriever import get_hybrid_retriever
+from app.services.refunds import (
+    extract_order_id,
+    is_already_refunded,
+    mark_refund_processed,
+)
 
-import re
-import sqlite3
-from pathlib import Path
+logger = logging.getLogger(__name__)
 
-_REFUND_DB_PATH = Path("/app/data/processed_refunds.db")
+_FALLBACK_ERROR_MARKERS = (
+    "429",
+    "404",
+    "503",
+    "rate_limit",
+    "rate limit",
+    "does not exist",
+    "not found",
+    "decommissioned",
+    "overloaded",
+)
 
-
-def _extract_order_id(text: str) -> str | None:
-    m = re.search(r"#?\b(order[-_\s]*)?#?(\d{3,})\b", text, flags=re.IGNORECASE)
-    if m:
-        return m.group(2)
-    m2 = re.search(r"#(\w+)", text)
-    return m2.group(1).upper() if m2 else None
-
-
-def _init_refund_db() -> None:
-    _REFUND_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(_REFUND_DB_PATH) as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS processed_refunds (
-                order_id TEXT PRIMARY KEY,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        conn.commit()
-
-
-def _is_already_refunded(order_id: str | None) -> bool:
-    if not order_id:
-        return False
-    _init_refund_db()
-    with sqlite3.connect(_REFUND_DB_PATH) as conn:
-        row = conn.execute(
-            "SELECT 1 FROM processed_refunds WHERE order_id = ?",
-            (order_id,),
-        ).fetchone()
-        return row is not None
-
-
-def _mark_refund_processed(order_id: str | None) -> bool:
-    if not order_id:
-        return True
-    _init_refund_db()
-    with sqlite3.connect(_REFUND_DB_PATH) as conn:
-        cur = conn.execute(
-            "INSERT OR IGNORE INTO processed_refunds (order_id) VALUES (?)",
-            (order_id,),
-        )
-        conn.commit()
-        return cur.rowcount == 1
+_TRANSIENT_ERROR_MARKERS = (
+    "timeout",
+    "timed out",
+    "connection",
+    "502",
+    "503",
+    "504",
+)
 
 
 def _get_llm_client() -> OpenAI:
+    # Disable the SDK's hidden multi-second 429 retry loop so our fallback
+    # loop immediately switches to the next healthy model on rate limits.
     return OpenAI(
         api_key=settings.groq_api_key,
         base_url=settings.groq_base_url,
+        max_retries=0,
+        timeout=15.0,
     )
 
 
@@ -97,32 +82,27 @@ def _sanitize_text(val: str) -> str:
         fixed = fixed.replace(bad, good)
     fixed = re.sub(r"\n{3,}", "\n\n", fixed)
     fixed = fixed.replace("\u3010", "[").replace("\u3011", "]")
-    import re as _re
-    fixed = _re.sub(r"\]+", "]", fixed)
-    fixed = _re.sub(r"\[\[", "[", fixed)
+    fixed = re.sub(r"\]+", "]", fixed)
+    fixed = re.sub(r"\[\[", "[", fixed)
     return fixed.strip()
 
 
-@retry(
-    stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=1, min=1, max=6),
-    reraise=True,
-)
-def _call_groq_with_retry(prompt: str) -> str:
-    client = _get_llm_client()
-    candidate_models = list(
-        dict.fromkeys(
-            [
-                settings.groq_model,
-                "openai/gpt-oss-120b",
-                "qwen/qwen3.8-27b",
-            ]
-        )
-    )
-    last_exc: Exception | None = None
-    _re = __import__("re")
-    for model_name in candidate_models:
-        try:
+def _is_transient_error(exc: BaseException) -> bool:
+    err = str(exc).lower()
+    # Never retry 404/decommissioned/429 on the same model — fall back to the next model instead.
+    if any(k in err for k in ("404", "does not exist", "not found", "decommissioned", "429", "rate_limit", "rate limit")):
+        return False
+    return any(k in err for k in _TRANSIENT_ERROR_MARKERS)
+
+
+def _invoke_single_model(client: OpenAI, model_name: str, prompt: str) -> str:
+    for attempt in Retrying(
+        stop=stop_after_attempt(2),
+        wait=wait_exponential(multiplier=0.5, min=0.5, max=2),
+        retry=retry_if_exception(_is_transient_error),
+        reraise=True,
+    ):
+        with attempt:
             response = client.chat.completions.create(
                 model=model_name,
                 messages=[{"role": "user", "content": prompt}],
@@ -130,30 +110,30 @@ def _call_groq_with_retry(prompt: str) -> str:
                 max_tokens=900,
             )
             raw_text = (response.choices[0].message.content or "").strip()
-            raw_text = _re.sub(r"<think>[\s\S]*?</think>", "", raw_text, flags=_re.I).strip()
+            raw_text = re.sub(r"<think>[\s\S]*?</think>", "", raw_text, flags=re.I).strip()
             text = _sanitize_text(raw_text)
             if not text:
                 raise ValueError(f"Empty LLM response from {model_name}")
             return text
+    raise RuntimeError(f"Model {model_name} failed without returning text")
+
+
+def _call_groq_with_fallback(prompt: str) -> str:
+    """Try configured primary and fallback models without multiplying retries across all models."""
+    client = _get_llm_client()
+    candidate_models = list(
+        dict.fromkeys([settings.groq_model, *settings.fallback_model_list])
+    )
+    last_exc: Exception | None = None
+    for model_name in candidate_models:
+        try:
+            return _invoke_single_model(client, model_name, prompt)
         except Exception as exc:
             last_exc = exc
             err_str = str(exc).lower()
-            if any(
-                k in err_str
-                for k in (
-                    "429",
-                    "404",
-                    "503",
-                    "rate_limit",
-                    "rate limit",
-                    "does not exist",
-                    "not found",
-                    "decommissioned",
-                    "overloaded",
-                )
-            ):
-                __import__("logging").getLogger(__name__).warning(
-                    "Groq model %s unavailable (%s); trying next fallback model.",
+            if any(k in err_str for k in _FALLBACK_ERROR_MARKERS) or isinstance(exc, ValueError):
+                logger.warning(
+                    "Model %s unavailable (%s); trying next fallback model.",
                     model_name,
                     type(exc).__name__,
                 )
@@ -161,59 +141,299 @@ def _call_groq_with_retry(prompt: str) -> str:
             raise
     if last_exc is not None:
         raise last_exc
-    raise RuntimeError("No Groq model succeeded")
+    raise RuntimeError("No LLM model succeeded")
+
+
+class ThinkTagStripper:
+    """Incrementally strips <think>...</think> reasoning blocks from streamed LLM chunks."""
+
+    _OPEN = "<think>"
+    _CLOSE = "</think>"
+
+    def __init__(self) -> None:
+        self._in_think = False
+        self._buf = ""
+
+    def feed(self, chunk: str) -> str:
+        if not chunk:
+            return ""
+        self._buf += chunk
+        out: list[str] = []
+
+        while self._buf:
+            low = self._buf.lower()
+            if self._in_think:
+                end_idx = low.find(self._CLOSE)
+                if end_idx == -1:
+                    # Keep tail in case </think> is split across chunks
+                    keep = len(self._CLOSE) - 1
+                    self._buf = self._buf[-keep:] if len(self._buf) > keep else self._buf
+                    break
+                self._buf = self._buf[end_idx + len(self._CLOSE) :]
+                self._in_think = False
+            else:
+                start_idx = low.find(self._OPEN)
+                if start_idx != -1:
+                    if start_idx > 0:
+                        out.append(self._buf[:start_idx])
+                    self._buf = self._buf[start_idx + len(self._OPEN) :]
+                    self._in_think = True
+                else:
+                    # Check if buffer ends with a partial prefix of "<think>"
+                    hold = 0
+                    for k in range(1, len(self._OPEN)):
+                        if low.endswith(self._OPEN[:k]):
+                            hold = k
+                    if hold:
+                        out.append(self._buf[:-hold])
+                        self._buf = self._buf[-hold:]
+                    else:
+                        out.append(self._buf)
+                        self._buf = ""
+                    break
+
+        return "".join(out)
+
+    def flush(self) -> str:
+        if self._in_think or not self._buf:
+            self._buf = ""
+            return ""
+        rem = self._buf
+        self._buf = ""
+        return rem
+
+
+def stream_groq_with_fallback(prompt: str) -> Iterator[str]:
+    """Stream tokens from Groq/OpenAI-compatible API with model fallback before first token."""
+    client = _get_llm_client()
+    candidate_models = list(
+        dict.fromkeys([settings.groq_model, *settings.fallback_model_list])
+    )
+    last_exc: Exception | None = None
+
+    for model_name in candidate_models:
+        emitted_any = False
+        stripper = ThinkTagStripper()
+        try:
+            stream = client.chat.completions.create(
+                model=model_name,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2,
+                max_tokens=900,
+                stream=True,
+            )
+            for chunk in stream:
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                delta = getattr(choices[0], "delta", None)
+                content = getattr(delta, "content", None) if delta is not None else None
+                if not content:
+                    continue
+                visible = stripper.feed(content)
+                if visible:
+                    emitted_any = True
+                    yield visible
+            tail = stripper.flush()
+            if tail:
+                emitted_any = True
+                yield tail
+            if not emitted_any:
+                raise ValueError(f"Empty streamed LLM response from {model_name}")
+            return
+        except Exception as exc:
+            last_exc = exc
+            if emitted_any:
+                raise
+            err_str = str(exc).lower()
+            if any(k in err_str for k in _FALLBACK_ERROR_MARKERS) or isinstance(exc, ValueError):
+                logger.warning(
+                    "Streaming model %s unavailable (%s); trying next fallback model.",
+                    model_name,
+                    type(exc).__name__,
+                )
+                continue
+            raise
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("LLM_SERVICE_UNAVAILABLE")
+
+
+def build_answer_prompt(
+    query: str,
+    docs: list[dict[str, Any]],
+    action_note: str = "",
+) -> str:
+    context_block = "\n".join(
+        f"- [{d.get('source', 'KB')}]: {d.get('text', '')}" for d in docs
+    )
+    return f"""
+You are an enterprise customer support agent.
+Answer the customer's query accurately using ONLY the facts in the context below.
+If the context does not contain information to answer the question, state clearly that this topic is outside the provided support policy context.
+Preserve exact numbers, dollar amounts, and time periods as written.
+Do NOT include inline bracketed citations (sources are already displayed separately in the UI).
+Do NOT use Markdown tables; use clean, concise bullet points instead.
+Write directly as a live chat support agent—never use email greetings, sign-offs, or placeholders like [Customer Name], [Your Name], or [Company Name].
+
+Customer Query: "{query}"
+Context:
+{context_block}
+{action_note}
+
+Provide a clear, polite, well-structured response.
+"""
+
+
+def clean_llm_answer(answer: str, action_note: str = "") -> str:
+    cleaned = re.sub(r"(?im)^Subject:.*\n*", "", answer)
+    cleaned = re.sub(
+        r"(?im)^(Dear|Hello|Hi)\s*(\[[^\]]+\]|Customer|Valued Customer)?,?\s*\n+",
+        "",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"(?ims)\n*(Warm regards|Best regards|Kind regards|Regards|Sincerely|Thank you),?\s*[\r\n ].*$",
+        "",
+        cleaned,
+    )
+    cleaned = re.sub(r"\n*---\s*$", "", cleaned).strip()
+    cleaned = re.sub(
+        r"\[(?:Your Company|Company Name|Your Name)\]",
+        "Enterprise Support Team",
+        cleaned,
+        flags=re.I,
+    )
+    return _sanitize_text(f"{cleaned}{action_note}".strip())
+
 
 def _generate_text(prompt: str, state: SupportAgentState) -> tuple[str, int]:
-    """Generate text via Groq API with tenacity retries and safe fallback."""
+    """Generate text via Groq/OpenAI-compatible API with fallback and safe error handling."""
     current_calls = state.get("api_call_count", 0)
     try:
-        text = _call_groq_with_retry(prompt)
+        text = _call_groq_with_fallback(prompt)
         return text, current_calls + 1
     except Exception as exc:
-        __import__("logging").getLogger(__name__).warning("Groq _generate_text failed: %s", exc)
+        logger.warning("LLM _generate_text failed: %s", exc)
         return "", current_calls + 1
 
 
+def classify_action_node(state: SupportAgentState) -> dict[str, Any]:
+    """Determine whether the user is requesting a high-risk state-changing action.
+
+    Runs BEFORE retrieval and HITL so duplicate refunds or missing order IDs are caught
+    early without waking up a human supervisor or wasting retrieval/LLM calls.
+    """
+    latest_text = state["query"]
+    calls = state.get("api_call_count", 0)
+
+    # 1. Deterministic fast-path check first (zero extra LLM calls for obvious intents)
+    det_action = keyword_action(latest_text)
+    action = det_action
+    reason = ""
+
+    if action == "account_delete":
+        reason = "Account deletion request detected by deterministic safety gate."
+    elif action == "refund":
+        reason = "Refund execution request detected by deterministic safety gate."
+    elif not is_policy_question(latest_text):
+        # 2. Ambiguous non-policy message: ask the LLM classifier
+        prompt = f"""
+Classify whether the customer is requesting to EXECUTE a state-changing action right now.
+Allowed actions: "none", "refund", "account_delete".
+
+Rules:
+- Choose "refund" ONLY if the user is actively requesting/initiating a refund for an order/payment (e.g., "I want a refund", "refund my order #123"). Questions asking ABOUT the refund policy ("What is the refund policy?", "How long do refunds take?") MUST be "none".
+- Choose "account_delete" ONLY if the user is requesting to delete/close their account. Questions about account deletion rules MUST be "none".
+- Otherwise choose "none".
+
+Message: "{latest_text}"
+Reply ONLY with JSON: {{"action": "none" | "refund" | "account_delete", "reason": "short summary"}}
+"""
+        raw, calls = _generate_text(prompt, state)
+        try:
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.I)
+            parsed = json.loads(cleaned)
+            if parsed.get("action") in ("none", "refund", "account_delete"):
+                action = parsed["action"]
+            reason = str(parsed.get("reason", ""))
+        except Exception:
+            action = "none"
+
+    order_id: str | None = None
+    precheck_response: str | None = None
+
+    if action == "refund":
+        order_id = extract_order_id(latest_text)
+        if not order_id:
+            precheck_response = (
+                "To process a refund request, please include a valid order number "
+                "(for example, `order #7741`). Refunds cannot be submitted for supervisor "
+                "approval without an identifiable order ID."
+            )
+            return {
+                "requires_hitl": False,
+                "action_type": "refund",
+                "order_id": None,
+                "precheck_response": precheck_response,
+                "action_payload": {},
+                "api_call_count": calls,
+            }
+        if is_already_refunded(order_id):
+            precheck_response = (
+                f"Order #{order_id} has already been refunded and recorded in our idempotency ledger. "
+                "Duplicate refund requests are automatically blocked."
+            )
+            return {
+                "requires_hitl": False,
+                "action_type": "refund",
+                "order_id": order_id,
+                "precheck_response": precheck_response,
+                "action_payload": {},
+                "api_call_count": calls,
+            }
+
+    requires_hitl = action in ("refund", "account_delete")
+    payload: dict[str, Any] = {}
+    if requires_hitl:
+        payload = {"reason": reason, "query": latest_text}
+        if order_id:
+            payload["order_id"] = order_id
+
+    return {
+        "requires_hitl": requires_hitl,
+        "action_type": action,
+        "order_id": order_id,
+        "precheck_response": None,
+        "action_payload": payload,
+        "api_call_count": calls,
+    }
+
+
 def retrieve_node(state: SupportAgentState) -> dict[str, Any]:
-    """ChromaDB + BM25 Hybrid Search ও Cross-Encoder Reranking চালিয়ে ডকুমেন্ট আনে।"""
+    """Run ChromaDB + BM25 Hybrid Search & Cross-Encoder Reranking.
+
+    Sufficiency is judged directly from the Cross-Encoder top rerank score instead of
+    spending an extra LLM call per request.
+    """
     search_q = state.get("rewritten_query") or state["query"]
     retriever = get_hybrid_retriever()
     top_docs = retriever.search_and_rerank(search_q, top_k=3)
 
-    context_lines = [
-        f"- Source: {d['source']} | Score: {d['rerank_score']} | Content: {str(d.get('text', ''))[:450]}"
-        for d in top_docs
-    ]
     citations = list(dict.fromkeys(d["source"] for d in top_docs))
-
-    prompt = f"""
-You are a strict RAG evaluator.
-User Query: "{search_q}"
-Retrieved & Reranked Context:
-{chr(10).join(context_lines)}
-
-Does the retrieved context contain enough specific policy/support facts to answer the query accurately?
-Reply ONLY with JSON: {{"sufficient": true}} or {{"sufficient": false}}.
-"""
-    raw, calls = _generate_text(prompt, state)
-    sufficient = False
-    try:
-        cleaned = raw.strip().removeprefix("`json").removesuffix("`").strip()
-        parsed = json.loads(cleaned)
-        sufficient = bool(parsed.get("sufficient", False))
-    except Exception:
-        sufficient = len(top_docs) > 0
+    top_score = float(top_docs[0].get("rerank_score", -10.0)) if top_docs else -10.0
+    sufficient = bool(top_docs) and top_score >= settings.rerank_sufficiency_threshold
 
     return {
         "retrieved_docs": top_docs,
         "citations": citations,
         "is_sufficient": sufficient,
-        "api_call_count": calls,
     }
 
 
 def rewrite_query_node(state: SupportAgentState) -> dict[str, Any]:
-    """পর্যাপ্ত তথ্য না পেলে কোয়েরি রি-রাইট করে।"""
+    """Rewrite query when retrieval rerank score falls below the sufficiency threshold."""
     rewrite_count = state.get("rewrite_count", 0)
     if rewrite_count >= settings.max_rewrite_attempts:
         return {"rewrite_count": rewrite_count}
@@ -232,58 +452,8 @@ Reply with ONLY the rewritten query text.
     }
 
 
-def classify_action_node(state: SupportAgentState) -> dict[str, Any]:
-    """ইউজার আসলেই রিফান্ড বা অ্যাকাউন্ট ডিলিটের অ্যাকশন এক্সিকিউট করতে চাচ্ছে কি না নির্ণয় করে।"""
-    latest_text = state["query"]
-    prompt = f"""
-Classify whether the customer is requesting to EXECUTE a state-changing action right now.
-Allowed actions: "none", "refund", "account_delete".
-
-Rules:
-- Choose "refund" ONLY if the user is actively requesting/initiating a refund for an order/payment (e.g., "I want a refund", "refund my order #123"). Questions asking ABOUT the refund policy ("What is the refund policy?", "How long do refunds take?") MUST be "none".
-- Choose "account_delete" ONLY if the user is requesting to delete/close their account. Questions about account deletion rules MUST be "none".
-- Otherwise choose "none".
-
-Message: "{latest_text}"
-Reply ONLY with JSON: {{"action": "none" | "refund" | "account_delete", "reason": "short summary"}}
-"""
-    raw, calls = _generate_text(prompt, state)
-    action = "none"
-    reason = ""
-    try:
-        cleaned = raw.strip().removeprefix("`json").removesuffix("`").strip()
-        parsed = json.loads(cleaned)
-        if parsed.get("action") in ("none", "refund", "account_delete"):
-            action = parsed["action"]
-        reason = str(parsed.get("reason", ""))
-    except Exception:
-        action = "none"
-
-    if action == "none":
-        _low = latest_text.lower()
-        _is_policy_q = any(
-            w in _low
-            for w in ("policy", "what is", "how long", "how does", "explain", "tell me about", "rules")
-        )
-        if not _is_policy_q:
-            if any(k in _low for k in ("delete my account", "close my account", "gdpr", "erase my data", "remove my account")):
-                action = "account_delete"
-                reason = reason or "Account deletion request detected by safety guard"
-            elif any(k in _low for k in ("want a refund", "refund for order", "refund my order", "process a refund", "issue a refund", "request a refund")):
-                action = "refund"
-                reason = reason or "Refund execution request detected by safety guard"
-
-    requires_hitl = action in ("refund", "account_delete")
-    return {
-        "requires_hitl": requires_hitl,
-        "action_type": action,
-        "action_payload": {"reason": reason, "query": latest_text} if requires_hitl else {},
-        "api_call_count": calls,
-    }
-
-
 def hitl_approval_node(state: SupportAgentState) -> dict[str, Any]:
-    """LangGraph interrupt দিয়ে অ্যাডমিনের সিদ্ধান্তের জন্য অপেক্ষা করে।"""
+    """Pause graph execution via LangGraph interrupt() until a supervisor decides."""
     decision_data = interrupt(
         {
             "thread_id": state["thread_id"],
@@ -300,74 +470,65 @@ def hitl_approval_node(state: SupportAgentState) -> dict[str, Any]:
 
 
 def execute_or_respond_node(state: SupportAgentState) -> dict[str, Any]:
-    """HITL ফলাফল ও Reranked RAG কনটেক্সট মিলিয়ে সাইটেশনসহ চূড়ান্ত উত্তর তৈরি করে।"""
+    """Produce final grounded response or execute an approved HITL action with atomic guards."""
+    precheck = state.get("precheck_response")
+    if precheck:
+        return {
+            "final_response": precheck,
+            "messages": [AIMessage(content=precheck)],
+        }
+
     hitl_decision = state.get("hitl_decision")
     action_type = state.get("action_type")
     docs = state.get("retrieved_docs", [])
-    citations = state.get("citations", [])
+    order_id = state.get("order_id") or extract_order_id(state.get("query", ""))
 
     context_block = "\n".join(
         f"- [{d.get('source', 'KB')}]: {d.get('text', '')}" for d in docs
     )
-    sources_footer = ""
 
     if action_type in ("refund", "account_delete") and hitl_decision == "rejected":
         msg = (
             f"Your request for '{action_type}' was reviewed by an administrator and could not be approved at this time.\n"
-            f"Reference Policy:\n{context_block}{sources_footer}"
+            f"Reference Policy:\n{context_block}"
         )
         return {
             "final_response": msg,
             "messages": [AIMessage(content=msg)],
         }
 
-    order_id = _extract_order_id(state.get("query", ""))
-    if action_type == "refund" and _is_already_refunded(order_id):
-        dup_msg = f"You already refunded your product for order #{order_id}.{sources_footer}"
-        return {
-            "final_response": dup_msg,
-            "messages": [AIMessage(content=dup_msg)],
-        }
-
     action_note = ""
     if action_type in ("refund", "account_delete") and hitl_decision == "approved":
-        if action_type == "refund" and not _mark_refund_processed(order_id):
-            dup_msg = f"You already refunded your product for order #{order_id}.{sources_footer}"
-            return {"final_response": dup_msg, "messages": [AIMessage(content=dup_msg)]}
+        if action_type == "refund":
+            if not order_id:
+                missing_msg = (
+                    "Refund execution aborted: no valid order ID was provided."
+                )
+                return {
+                    "final_response": missing_msg,
+                    "messages": [AIMessage(content=missing_msg)],
+                }
+            if not mark_refund_processed(order_id):
+                dup_msg = f"Order #{order_id} has already been refunded. Duplicate execution was blocked."
+                return {
+                    "final_response": dup_msg,
+                    "messages": [AIMessage(content=dup_msg)],
+                }
         action_note = f"\n\n[Admin Approved] Action '{action_type}' has been queued for processing."
 
-    prompt = f"""
-You are an enterprise customer support agent.
-Answer the customer's query accurately using ONLY the facts in the context below.
-Preserve exact numbers, dollar amounts, and time periods as written.
-Do NOT include inline bracketed citations (sources are already displayed separately in the UI).
-Do NOT use Markdown tables; use clean, concise bullet points instead.
-Write directly as a live chat support agent—never use email greetings, sign-offs, or placeholders like [Customer Name], [Your Name], or [Company Name].
-
-Customer Query: "{state['query']}"
-Context:
-{context_block}
-{action_note}
-
-Provide a clear, polite, well-structured response.
-"""
+    prompt = build_answer_prompt(state["query"], docs, action_note)
     answer, calls = _generate_text(prompt, state)
     if not answer and action_type in ("refund", "account_delete") and hitl_decision == "approved":
-        answer = f"Your {action_type.replace('_', ' ')} request has been reviewed and approved by our support supervisor and is now queued for processing."
+        answer = (
+            f"Your {action_type.replace('_', ' ')} request has been reviewed and approved "
+            "by our support supervisor and is now queued for processing."
+        )
     elif not answer.strip():
         raise RuntimeError("LLM_SERVICE_UNAVAILABLE")
-    _re = __import__("re")
-    answer = _re.sub(r"(?im)^Subject:.*\n*", "", answer)
-    answer = _re.sub(r"(?im)^(Dear|Hello|Hi)\s*(\[[^\]]+\]|Customer|Valued Customer)?,?\s*\n+", "", answer)
-    answer = _re.sub(r"(?ims)\n*(Warm regards|Best regards|Kind regards|Regards|Sincerely|Thank you),?\s*[\r\n ].*$", "", answer)
-    answer = _re.sub(r"\n*---\s*$", "", answer).strip()
-    answer = _re.sub(r"\[(?:Your Company|Company Name|Your Name)\]", "Enterprise Support Team", answer, flags=_re.I)
-    final_msg = _sanitize_text(f"{answer}{action_note}{sources_footer}".strip())
+
+    final_msg = clean_llm_answer(answer, action_note)
     return {
         "final_response": final_msg,
         "messages": [AIMessage(content=final_msg)],
         "api_call_count": calls,
     }
-
-
-

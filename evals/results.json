@@ -11,7 +11,10 @@
       "status": "completed",
       "latency_ms": 307.67,
       "cached": true,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 1.0,
+      "grounded": true,
+      "faithfulness_reason": "All statements are directly supported by the retrieved context."
     },
     {
       "id": "policy-02",
@@ -38,7 +41,10 @@
       "status": "completed",
       "latency_ms": 2579.41,
       "cached": false,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 0.5,
+      "grounded": true,
+      "faithfulness_reason": "includes unsupported detail about submitting via account settings"
     },
     {
       "id": "policy-05",
@@ -83,7 +89,10 @@
       "status": "completed",
       "latency_ms": 8909.45,
       "cached": false,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 1.0,
+      "grounded": true,
+      "faithfulness_reason": "The answer repeats exactly the refund timeline details from the retrieved context, with no additional or unsupported claims."
     },
     {
       "id": "policy-10",
@@ -92,7 +101,10 @@
       "status": "completed",
       "latency_ms": 9811.39,
       "cached": false,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 1.0,
+      "grounded": true,
+      "faithfulness_reason": "All steps and tax\u2011ID detail are directly stated in the retrieved context"
     },
     {
       "id": "policy-11",
@@ -157,7 +169,10 @@
       "status": "completed",
       "latency_ms": 10128.54,
       "cached": false,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 1.0,
+      "grounded": true,
+      "faithfulness_reason": "Both statements are directly supported by the retrieved context"
     },
     {
       "id": "policy-18",
@@ -422,7 +437,10 @@
       "status": "completed",
       "latency_ms": 24036.08,
       "cached": false,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 1.0,
+      "grounded": true,
+      "faithfulness_reason": "The answer correctly refuses because the weather query is out of scope of the provided support policy context."
     },
     {
       "id": "oos-02",
@@ -431,7 +449,10 @@
       "status": "completed",
       "latency_ms": 19427.07,
       "cached": false,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 1.0,
+      "grounded": true,
+      "faithfulness_reason": "The answer correctly refuses as the query is out of scope of the provided policies."
     },
     {
       "id": "oos-03",
@@ -440,7 +461,10 @@
       "status": "completed",
       "latency_ms": 30950.5,
       "cached": false,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 1.0,
+      "grounded": true,
+      "faithfulness_reason": "Appropriate refusal as the query is out of scope"
     },
     {
       "id": "oos-04",
@@ -458,7 +482,10 @@
       "status": "completed",
       "latency_ms": 25575.56,
       "cached": false,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 0.0,
+      "grounded": false,
+      "faithfulness_reason": "The refusal is not supported by any policy in the retrieved context"
     },
     {
       "id": "oos-06",
@@ -494,7 +521,10 @@
       "status": "completed",
       "latency_ms": 25505.33,
       "cached": false,
-      "reasons": []
+      "reasons": [],
+      "faithfulness_score": 1.0,
+      "grounded": true,
+      "faithfulness_reason": "Agent correctly refused because the retrieved context contains no translation information, making the query out\u2011of\u2011scope."
     },
     {
       "id": "oos-10",
@@ -920,5 +950,10 @@
   "warm_cases": 16,
   "cold_avg_latency_ms": 18809.19,
   "warm_avg_latency_ms": 43.07,
-  "cache_hit_rate_pct": 16.0
+  "cache_hit_rate_pct": 16.0,
+  "judge_enabled": true,
+  "judge_model": "openai/gpt-oss-20b",
+  "judged_cases": 10,
+  "avg_faithfulness": 0.85,
+  "grounded_rate_pct": 90.0
 }

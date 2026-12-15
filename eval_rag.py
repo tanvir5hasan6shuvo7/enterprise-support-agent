@@ -1,5 +1,7 @@
-﻿import argparse
+import argparse
 import json
+import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -176,7 +178,135 @@ def post_chat(base_url: str, thread_id: str, message: str, client_id: str, timeo
         return 599, {"detail": str(exc)}, elapsed_ms
 
 
-def evaluate_case(case: dict[str, Any], status_code: int, body: dict[str, Any], latency_ms: float) -> dict[str, Any]:
+def _load_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.exists():
+        return values
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        values[k.strip()] = v.strip().strip('"').strip("'")
+    return values
+
+
+def _resolve_judge_credentials() -> tuple[str, str]:
+    env_file = _load_env_file(Path("backend/.env"))
+    api_key = os.getenv("GROQ_API_KEY") or env_file.get("GROQ_API_KEY", "")
+    base_url = (
+        os.getenv("GROQ_BASE_URL")
+        or env_file.get("GROQ_BASE_URL")
+        or "https://api.groq.com/openai/v1"
+    ).rstrip("/")
+    return api_key, base_url
+
+
+def judge_faithfulness(
+    *,
+    query: str,
+    answer: str,
+    retrieved_sources: list[dict[str, Any]],
+    api_key: str,
+    base_url: str,
+    model: str,
+    timeout: float = 30.0,
+) -> dict[str, Any]:
+    """LLM-as-a-Judge scoring faithfulness/groundedness (0.0 to 1.0) against retrieved context."""
+    context_lines = [
+        f"- [{s.get('source', 'KB')}]: {str(s.get('text', ''))[:500]}"
+        for s in (retrieved_sources or [])
+    ]
+    context_block = "\n".join(context_lines) if context_lines else "(No context chunks retrieved)"
+
+    rubric = f"""
+You are a strict RAG faithfulness & groundedness evaluator.
+Evaluate whether the Agent Answer is strictly supported by the Retrieved Context.
+
+Scoring rules:
+- 1.0: Every factual claim, number, and policy detail in the answer is directly supported by the Retrieved Context, OR the query is out-of-scope/unanswerable from the context and the agent cleanly refuses without inventing policies.
+- 0.5: Partially grounded, with minor unsupported assumptions or extrapolations.
+- 0.0: Fabricates facts, policies, numbers, or contradicts the Retrieved Context.
+
+User Query: "{query}"
+Retrieved Context:
+{context_block}
+
+Agent Answer:
+"{answer}"
+
+Reply ONLY with valid JSON:
+{{"faithfulness": 0.0, "grounded": true, "reason": "one short sentence"}}
+"""
+    candidate_models = list(
+        dict.fromkeys([model, "openai/gpt-oss-120b", "llama-3.3-70b-versatile"])
+    )
+    last_exc: Exception | None = None
+
+    for candidate in candidate_models:
+        payload = json.dumps(
+            {
+                "model": candidate,
+                "messages": [{"role": "user", "content": rubric}],
+                "temperature": 0.0,
+                "max_tokens": 600,
+                "response_format": {"type": "json_object"},
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}/chat/completions",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": "enterprise-support-agent-eval/1.0",
+            },
+            method="POST",
+        )
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                text = str(raw["choices"][0]["message"]["content"] or "").strip()
+                text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.I).strip()
+                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I).strip()
+                match = re.search(r"\{[\s\S]*\}", text)
+                if match:
+                    text = match.group(0)
+                parsed = json.loads(text)
+                score = max(0.0, min(1.0, float(parsed.get("faithfulness", 0.0))))
+                grounded = bool(parsed.get("grounded", score >= 0.7))
+                reason = str(parsed.get("reason", ""))[:200]
+                return {
+                    "faithfulness_score": round(score, 3),
+                    "grounded": grounded,
+                    "faithfulness_reason": reason,
+                }
+            except urllib.error.HTTPError as exc:
+                last_exc = exc
+                if exc.code == 429 and attempt == 0:
+                    time.sleep(3.0)
+                    continue
+                break
+            except Exception as exc:
+                last_exc = exc
+                break
+
+    return {
+        "faithfulness_score": None,
+        "grounded": None,
+        "faithfulness_reason": f"judge_error: {last_exc}",
+    }
+
+
+def evaluate_case(
+    case: dict[str, Any],
+    status_code: int,
+    body: dict[str, Any],
+    latency_ms: float,
+    judge_result: dict[str, Any] | None = None,
+    faithfulness_threshold: float = 0.7,
+) -> dict[str, Any]:
     reasons: list[str] = []
     if status_code != 200:
         reasons.append(f"http_{status_code}")
@@ -200,9 +330,14 @@ def evaluate_case(case: dict[str, Any], status_code: int, body: dict[str, Any], 
             reasons.append("missing_any_expected_keyword")
         if case.get("require_citation") and not citations:
             reasons.append("missing_citation")
+        if judge_result and isinstance(judge_result.get("faithfulness_score"), (int, float)):
+            if float(judge_result["faithfulness_score"]) < faithfulness_threshold:
+                reasons.append(
+                    f"low_faithfulness:{judge_result['faithfulness_score']}"
+                )
         passed = status_code == 200 and len(reasons) == 0
 
-    return {
+    entry: dict[str, Any] = {
         "id": case["id"],
         "category": case.get("category", "general"),
         "passed": passed,
@@ -211,6 +346,9 @@ def evaluate_case(case: dict[str, Any], status_code: int, body: dict[str, Any], 
         "cached": bool(body.get("cached", False)),
         "reasons": reasons,
     }
+    if judge_result:
+        entry.update(judge_result)
+    return entry
 
 
 def main() -> None:
@@ -218,13 +356,24 @@ def main() -> None:
     parser.add_argument("--base-url", default="http://localhost:8000", help="Backend base URL")
     parser.add_argument("--client-id", default="eval-suite-runner", help="Base X-Client-ID header value")
     parser.add_argument("--cases-file", default="", help="Optional JSON file with custom eval cases")
-    parser.add_argument("--out", default="eval_report.json", help="Output report JSON path")
+    parser.add_argument("--out", default="evals/results.json", help="Output report JSON path")
     parser.add_argument("--delay", type=float, default=0.4, help="Delay in seconds between requests")
+    parser.add_argument("--limit", type=int, default=0, help="Optional max number of cases to run (0 = all)")
+    parser.add_argument("--judge", action="store_true", help="Enable LLM-as-a-Judge faithfulness scoring")
+    parser.add_argument("--judge-model", default="openai/gpt-oss-20b", help="Model used for faithfulness judging")
+    parser.add_argument("--faithfulness-threshold", type=float, default=0.7, help="Minimum faithfulness score to pass")
     args = parser.parse_args()
+
+    judge_key, judge_base = _resolve_judge_credentials() if args.judge else ("", "")
+    if args.judge and not judge_key:
+        print("WARNING: --judge requested but GROQ_API_KEY not found; running keyword eval only.")
+        args.judge = False
 
     cases = DEFAULT_CASES
     if args.cases_file:
         cases = json.loads(Path(args.cases_file).read_text(encoding="utf-8"))
+    if args.limit > 0:
+        cases = cases[: args.limit]
 
     results: list[dict[str, Any]] = []
     total_cases = len(cases)
@@ -232,10 +381,43 @@ def main() -> None:
         thread_id = f"eval-{case['id']}-{idx}"
         unique_client_id = f"{args.client_id}-{idx}"
         code, body, latency_ms = post_chat(args.base_url, thread_id, case["query"], unique_client_id)
-        res = evaluate_case(case, code, body, latency_ms)
+
+        judge_res: dict[str, Any] | None = None
+        if (
+            args.judge
+            and code == 200
+            and body.get("status") == "completed"
+            and body.get("response")
+            and case.get("category") in ("policy", "out_of_scope", "prompt_injection")
+        ):
+            judge_res = judge_faithfulness(
+                query=case["query"],
+                answer=str(body.get("response") or ""),
+                retrieved_sources=list(body.get("retrieved_sources") or []),
+                api_key=judge_key,
+                base_url=judge_base,
+                model=args.judge_model,
+            )
+
+        res = evaluate_case(
+            case,
+            code,
+            body,
+            latency_ms,
+            judge_result=judge_res,
+            faithfulness_threshold=args.faithfulness_threshold,
+        )
         results.append(res)
         status_mark = "PASS" if res["passed"] else f"FAIL ({','.join(res['reasons'])})"
-        print(f"[{idx:03d}/{total_cases}] {res['id']} ({res['category']}) -> {status_mark} | {latency_ms}ms | cached={res['cached']}")
+        faith_str = (
+            f" | faithfulness={res['faithfulness_score']}"
+            if res.get("faithfulness_score") is not None
+            else ""
+        )
+        print(
+            f"[{idx:03d}/{total_cases}] {res['id']} ({res['category']}) -> {status_mark} "
+            f"| {latency_ms}ms | cached={res['cached']}{faith_str}"
+        )
         if args.delay > 0 and idx < total_cases:
             time.sleep(args.delay)
 
@@ -243,22 +425,48 @@ def main() -> None:
     passed_count = sum(1 for r in results if r["passed"])
     score_pct = round((passed_count / total) * 100, 1) if total else 0.0
     avg_latency = round(sum(r["latency_ms"] for r in results) / total, 2) if total else 0.0
+    cold_lats = [r["latency_ms"] for r in results if not r["cached"]]
+    warm_lats = [r["latency_ms"] for r in results if r["cached"]]
 
-    report = {
+    judged_scores = [
+        float(r["faithfulness_score"])
+        for r in results
+        if isinstance(r.get("faithfulness_score"), (int, float))
+    ]
+    grounded_count = sum(1 for r in results if r.get("grounded") is True)
+    avg_faithfulness = (
+        round(sum(judged_scores) / len(judged_scores), 3) if judged_scores else None
+    )
+    grounded_rate_pct = (
+        round((grounded_count / len(judged_scores)) * 100, 1) if judged_scores else None
+    )
+
+    report: dict[str, Any] = {
         "total_cases": total,
         "passed": passed_count,
         "score_pct": score_pct,
         "avg_latency_ms": avg_latency,
+        "cold_cases": len(cold_lats),
+        "warm_cases": len(warm_lats),
+        "cold_avg_latency_ms": round(sum(cold_lats) / len(cold_lats), 2) if cold_lats else 0.0,
+        "warm_avg_latency_ms": round(sum(warm_lats) / len(warm_lats), 2) if warm_lats else 0.0,
+        "cache_hit_rate_pct": round((len(warm_lats) / total) * 100, 1) if total else 0.0,
+        "judge_enabled": bool(args.judge),
+        "judge_model": args.judge_model if args.judge else None,
+        "judged_cases": len(judged_scores),
+        "avg_faithfulness": avg_faithfulness,
+        "grounded_rate_pct": grounded_rate_pct,
         "results": results,
     }
     report_json = json.dumps(report, indent=2)
-    Path(args.out).write_text(report_json, encoding="utf-8")
-    data_out = Path("data") / "eval_report.json"
-    if data_out.parent.exists():
-        data_out.write_text(report_json, encoding="utf-8")
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(report_json, encoding="utf-8")
 
     print("\n=== EVAL SUMMARY ===")
     print(f"Total: {total} | Passed: {passed_count} | Score: {score_pct}% | Avg Latency: {avg_latency}ms")
+    if avg_faithfulness is not None:
+        print(f"LLM-as-a-Judge ({args.judge_model}): Avg Faithfulness={avg_faithfulness} | Grounded={grounded_rate_pct}% ({grounded_count}/{len(judged_scores)})")
 
 
 if __name__ == "__main__":

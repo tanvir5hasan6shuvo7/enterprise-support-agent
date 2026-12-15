@@ -1,4 +1,4 @@
-﻿export interface RetrievedSource {
+export interface RetrievedSource {
   id: string;
   text: string;
   source: string;
@@ -24,6 +24,7 @@ export interface ChatApiResponse {
   automation?: Record<string, unknown>;
   api_calls_used?: number;
   cached?: boolean;
+  request_id?: string;
 }
 
 export interface ChatMessage {
@@ -34,6 +35,8 @@ export interface ChatMessage {
   status?: string;
   latencyMs?: number;
   cached?: boolean;
+  requestId?: string;
+  streaming?: boolean;
   timestamp: string;
 }
 
@@ -41,9 +44,25 @@ export interface AuditEvent {
   id: string;
   event: string;
   actionType: string;
-  status: "dispatched" | "resolved" | "rejected";
+  status: "dispatched" | "resolved" | "rejected" | "paused" | "verified" | string;
   timestamp: string;
   detail: string;
+  requestId?: string;
+}
+
+export interface PendingHitlItem {
+  thread_id: string;
+  action_type: string;
+  payload: Record<string, unknown>;
+  status: string;
+  reviewer_note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PendingQueueResult {
+  items: PendingHitlItem[];
+  unauthorized: boolean;
 }
 
 export interface ChatSession {
@@ -57,16 +76,77 @@ export interface ChatSession {
   auditEvents: AuditEvent[];
 }
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
+export interface EvalReport {
+  has_offline_report?: boolean;
+  total_cases: number;
+  passed: number;
+  score_pct: number;
+  avg_latency_ms: number;
+  cold_avg_latency_ms?: number;
+  warm_avg_latency_ms?: number;
+  cache_hits: number;
+  cache_hit_rate_pct: number;
+  live_total?: number;
+  live_passed?: number;
+  live_pass_rate_pct?: number;
+  combined_cold_avg_latency_ms?: number;
+  combined_warm_avg_latency_ms?: number;
+  combined_cache_hits?: number;
+  combined_total_calls?: number;
+  combined_cache_hit_rate_pct?: number;
+  cold_p50_latency_ms?: number;
+  cold_p95_latency_ms?: number;
+  warm_p50_latency_ms?: number;
+  warm_p95_latency_ms?: number;
+  avg_faithfulness?: number | null;
+  grounded_rate_pct?: number | null;
+}
+
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://127.0.0.1:8000"
+).replace(/\/$/, "");
 
 export const MAX_PROJECT_CALLS = Number(
   process.env.NEXT_PUBLIC_MAX_CALLS_PER_PROJECT || "5"
 );
 
+export const SANDBOX_DEMO_TOKEN = (
+  process.env.NEXT_PUBLIC_SANDBOX_DEMO_TOKEN || ""
+).trim();
+
 const CALLS_STORAGE_KEY = "enterprise_support_agent_calls_used";
 const CLIENT_ID_STORAGE_KEY = "enterprise_support_agent_client_id_v1";
 const SESSIONS_KEY = "enterprise_support_agent_sessions_v1";
+const ADMIN_TOKEN_KEY = "enterprise_support_agent_admin_token";
+
+export function formatActionLabel(actionType: string): string {
+  if (!actionType) return "Sensitive Action";
+  return actionType
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function getAdminToken(): string {
+  if (typeof window === "undefined") return "";
+  return window.sessionStorage.getItem(ADMIN_TOKEN_KEY) || "";
+}
+
+export function setAdminToken(token: string): void {
+  if (typeof window === "undefined") return;
+  const trimmed = token.trim();
+  if (trimmed) {
+    window.sessionStorage.setItem(ADMIN_TOKEN_KEY, trimmed);
+  } else {
+    window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+  }
+}
+
+function adminHeaders(): Record<string, string> {
+  const token = getAdminToken();
+  return token ? { "X-Admin-Token": token } : {};
+}
 
 export function getOrCreateClientId(): string {
   if (typeof window === "undefined") return "server-client";
@@ -89,13 +169,6 @@ export function setClientCallsUsed(count: number): void {
   if (typeof window === "undefined") return;
   const safeCount = Math.max(0, Math.min(MAX_PROJECT_CALLS, count));
   window.localStorage.setItem(CALLS_STORAGE_KEY, String(safeCount));
-}
-
-export function clearLocalDemoStateForDev(): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.removeItem(CALLS_STORAGE_KEY);
-  window.localStorage.removeItem(CLIENT_ID_STORAGE_KEY);
-  window.localStorage.removeItem(SESSIONS_KEY);
 }
 
 export function loadSavedSessions(): ChatSession[] {
@@ -157,6 +230,107 @@ export async function sendChatMessage(
   return res.json();
 }
 
+export interface StreamMetaPayload {
+  thread_id: string;
+  request_id?: string;
+  citations: string[];
+  retrieved_sources: RetrievedSource[];
+  api_calls_used?: number;
+  cached?: boolean;
+}
+
+export interface ChatStreamHandlers {
+  onMeta?: (meta: StreamMetaPayload) => void;
+  onToken?: (delta: string) => void;
+}
+
+export async function sendChatMessageStream(
+  threadId: string,
+  message: string,
+  handlers: ChatStreamHandlers = {}
+): Promise<ChatApiResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/chat/stream`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      "X-Client-ID": getOrCreateClientId(),
+    },
+    body: JSON.stringify({ thread_id: threadId, message }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(extractErrorMessage(errText, res.status));
+  }
+
+  if (!res.body) {
+    return sendChatMessage(threadId, message);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResponse: ChatApiResponse | null = null;
+
+  const processBlock = (rawBlock: string) => {
+    const lines = rawBlock.split(/\r?\n/);
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const rawJson = dataLines.join("\n");
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      return;
+    }
+
+    if (eventName === "meta") {
+      handlers.onMeta?.(parsed as unknown as StreamMetaPayload);
+    } else if (eventName === "token") {
+      const delta = typeof parsed.delta === "string" ? parsed.delta : "";
+      if (delta) handlers.onToken?.(delta);
+    } else if (eventName === "done" || eventName === "pending_approval") {
+      finalResponse = parsed as unknown as ChatApiResponse;
+    } else if (eventName === "error") {
+      const detail =
+        typeof parsed.detail === "string"
+          ? parsed.detail
+          : "Streaming response failed.";
+      throw new Error(detail);
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (value) {
+      buffer += decoder.decode(value, { stream: !done });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() || "";
+      for (const block of parts) {
+        if (block.trim()) processBlock(block);
+      }
+    }
+    if (done) {
+      if (buffer.trim()) processBlock(buffer);
+      break;
+    }
+  }
+
+  if (!finalResponse) {
+    throw new Error("Stream ended before receiving a final response.");
+  }
+  return finalResponse;
+}
+
 export async function resumeHitlAction(
   threadId: string,
   approved: boolean,
@@ -167,6 +341,7 @@ export async function resumeHitlAction(
     headers: {
       "Content-Type": "application/json",
       "X-Client-ID": getOrCreateClientId(),
+      ...adminHeaders(),
     },
     body: JSON.stringify({
       thread_id: threadId,
@@ -181,6 +356,144 @@ export async function resumeHitlAction(
   }
 
   return res.json();
+}
+
+export async function fetchHealthStatus(): Promise<{ admin_auth?: string } | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/health`);
+    if (!res.ok) return null;
+    return res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyAdminToken(
+  token: string
+): Promise<{ ok: boolean; status: number; detail?: string }> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/hitl/pending`, {
+      headers: token.trim() ? { "X-Admin-Token": token.trim() } : {},
+    });
+    if (res.ok) {
+      return { ok: true, status: res.status };
+    }
+    const errText = await res.text();
+    return {
+      ok: false,
+      status: res.status,
+      detail: extractErrorMessage(errText, res.status),
+    };
+  } catch {
+    return { ok: false, status: 0, detail: "Unable to reach backend." };
+  }
+}
+
+export async function fetchEvalReport(): Promise<EvalReport | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/eval-report`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data && typeof data.total_cases === "number" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchNextOrderId(): Promise<number | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/next-order-id`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data && typeof data.next_order_id === "number" ? data.next_order_id : null;
+  } catch {
+    return null;
+  }
+}
+
+interface RawAuditLogEntry {
+  table?: string;
+  data?: Record<string, string>;
+}
+
+export interface AuditLogResult {
+  events: AuditEvent[];
+  unauthorized: boolean;
+}
+
+export async function fetchThreadStatus(
+  threadId: string
+): Promise<ChatApiResponse | null> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/api/chat/status/${encodeURIComponent(threadId)}`
+    );
+    if (!res.ok) return null;
+    return res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchPendingHitlQueue(): Promise<PendingQueueResult> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/hitl/pending`, {
+      headers: { ...adminHeaders() },
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { items: [], unauthorized: true };
+    }
+    if (!res.ok) return { items: [], unauthorized: false };
+    const data = await res.json();
+    const items = Array.isArray(data?.items)
+      ? (data.items as PendingHitlItem[])
+      : [];
+    return { items, unauthorized: false };
+  } catch {
+    return { items: [], unauthorized: false };
+  }
+}
+
+export async function fetchAuditLog(): Promise<AuditLogResult> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/audit-log`, {
+      headers: { ...adminHeaders() },
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { events: [], unauthorized: true };
+    }
+    if (!res.ok) return { events: [], unauthorized: false };
+    const data = await res.json();
+    if (!data || !Array.isArray(data.logs)) {
+      return { events: [], unauthorized: false };
+    }
+    const events = (data.logs as RawAuditLogEntry[]).map((entry, idx) => {
+      if (entry?.table === "audit_events") {
+        return {
+          id: `db-audit-${entry?.data?.id || idx}`,
+          event: entry?.data?.event || "hitl.event",
+          status: entry?.data?.status || "resolved",
+          detail: entry?.data?.detail || "",
+          actionType: entry?.data?.action_type || "action",
+          timestamp: entry?.data?.created_at || "",
+          requestId: entry?.data?.request_id || "",
+        };
+      }
+      const orderId = entry?.data?.order_id ?? "unknown";
+      const createdAt = entry?.data?.created_at ?? "";
+      return {
+        id: `db-${entry?.table || "refund"}-${orderId}-${idx}`,
+        event: `process_refund (#${orderId})`,
+        status: "verified",
+        detail: `SQLite commit • Table: ${entry?.table || "processed_refunds"}`,
+        actionType: "refund",
+        timestamp: createdAt,
+      };
+    });
+    return { events, unauthorized: false };
+  } catch {
+    return { events: [], unauthorized: false };
+  }
 }
 
 export async function resetDemoQuotaForLocalhost(): Promise<void> {
