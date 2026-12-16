@@ -1,6 +1,7 @@
 # Enterprise Support Agent — Authenticated HITL Governance & Hybrid RAG Platform
 
 **Live Sandbox:** [https://shuvoxai.xyz](https://shuvoxai.xyz)  
+**Engineering Journal (22 Production Fixes):** [ENGINEERING_JOURNAL.md](./ENGINEERING_JOURNAL.md)  
 **Tech Stack:** Next.js (App Router, Tailwind CSS, Shadcn UI) · FastAPI · LangGraph (`SqliteSaver` WAL) · ChromaDB · BM25 (`rank-bm25`) · Cross-Encoder (`sentence-transformers`) · OpenAI SDK (Groq Multi-Model Fallback + `Tenacity`) · n8n Webhooks · Docker Compose · GitHub Actions CI
 
 ---
