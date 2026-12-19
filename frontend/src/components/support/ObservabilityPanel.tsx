@@ -66,6 +66,19 @@ function formatShortTime(iso: string): string {
   return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function rerankToPercent(logit: number): string {
+  if (!Number.isFinite(logit)) return "0%";
+  const prob = 1 / (1 + Math.exp(-logit));
+  return `${(prob * 100).toFixed(1)}%`;
+}
+
+function rrfToPercent(rrf: number): string {
+  if (!Number.isFinite(rrf) || rrf <= 0) return "0%";
+  const maxRrf = 2 / 61;
+  const pct = Math.min(100, (rrf / maxRrf) * 100);
+  return `${Math.round(pct)}%`;
+}
+
 export function ObservabilityPanel({
   evalReport,
   pendingInterrupt,
@@ -273,9 +286,16 @@ export function ObservabilityPanel({
                           {src.text}
                         </p>
                         <div className="flex items-center gap-3 text-[11px] text-zinc-500">
-                          <span>Rerank: {src.rerank_score.toFixed(4)}</span>
+                          <span title={`Cross-Encoder raw logit: ${src.rerank_score.toFixed(4)}`}>
+                            Rerank:{" "}
+                            <span className="font-medium text-emerald-400">
+                              {rerankToPercent(src.rerank_score)}
+                            </span>
+                          </span>
                           <span>&bull;</span>
-                          <span>RRF: {src.rrf_score.toFixed(4)}</span>
+                          <span title={`Raw RRF score: ${src.rrf_score.toFixed(4)}`}>
+                            Hybrid RRF: {rrfToPercent(src.rrf_score)}
+                          </span>
                         </div>
                       </div>
                     ))}

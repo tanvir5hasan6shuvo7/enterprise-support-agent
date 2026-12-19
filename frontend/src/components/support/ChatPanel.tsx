@@ -279,20 +279,6 @@ export function ChatPanel({
                       )}
                     </div>
 
-                    {msg.citations && msg.citations.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap gap-1 border-t border-zinc-800/80 pt-2">
-                        {msg.citations.map((cite) => (
-                          <Badge
-                            key={cite}
-                            variant="outline"
-                            className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-300"
-                          >
-                            {cite}
-                          </Badge>
-                        ))}
-                      </div>
-                    )}
-
                     <div
                       className={`mt-1.5 flex flex-wrap items-center gap-2 text-[10px] ${
                         msg.role === "user" ? "text-emerald-100/80" : "text-zinc-500"
@@ -364,6 +350,43 @@ export function ChatPanel({
             <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {limitReached && (
+            <div className="mt-3 rounded-xl border border-emerald-500/40 bg-gradient-to-r from-emerald-500/15 via-emerald-950/40 to-zinc-900/90 p-3.5 text-xs shadow-sm">
+              <div className="flex items-start gap-2.5">
+                <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
+                  <Sparkles className="h-3.5 w-3.5" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="leading-relaxed text-zinc-200">
+                    <span className="font-semibold text-emerald-300">
+                      Demo quota reached ({MAX_PROJECT_CALLS}/{MAX_PROJECT_CALLS}).
+                    </span>{" "}
+                    Want to see this running on your client&apos;s Shopify, CRM, or internal data?
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <a
+                      href="https://cal.com/shuvoxai/partner-intro"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                    >
+                      Book a 10-min walkthrough &rarr;
+                    </a>
+                    <span className="text-zinc-400">
+                      or email{" "}
+                      <a
+                        href="mailto:tanvir@shuvoxai.xyz"
+                        className="font-medium text-emerald-300 underline decoration-emerald-500/50 underline-offset-2 transition hover:text-emerald-200"
+                      >
+                        tanvir@shuvoxai.xyz
+                      </a>
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
