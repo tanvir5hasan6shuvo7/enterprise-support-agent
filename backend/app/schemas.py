@@ -6,6 +6,13 @@ from pydantic import BaseModel, Field, field_validator
 class ChatRequest(BaseModel):
     thread_id: str = Field(..., min_length=1, max_length=128, examples=["thread-101"])
     message: str = Field(..., min_length=1, max_length=2000, examples=["What is your refund policy?"])
+    order_id: str | None = Field(default=None, max_length=64)
+    customer_id: str | None = Field(default=None, max_length=64)
+    customer_name: str | None = Field(default=None, max_length=120)
+    refund_amount: float | None = Field(default=None, ge=0, le=100000)
+    payment_method: str = Field(default="CARD", max_length=32)
+    delivery_status: str = Field(default="DELIVERED", max_length=32)
+    evidence_urls: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class HITLResumeRequest(BaseModel):

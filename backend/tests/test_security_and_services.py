@@ -98,8 +98,9 @@ def test_audit_log_next_order_and_metrics(
     assert len(logs) == 2
 
     nxt = service_client.get("/api/next-order-id").json()
-    assert nxt["next_order_id"] == 7746
+    assert nxt["next_order_id"] == 7741
     assert 7745 in nxt["used_orders"]
+    assert 7745 not in nxt["next_order_ids"]
 
     record_trace(endpoint="/api/chat", thread_id="t1", status="completed", latency_ms=120.5, llm_calls=1)
     record_live_eval(True, latency_ms=120.5, cached=False)

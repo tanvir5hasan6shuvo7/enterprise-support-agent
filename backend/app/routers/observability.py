@@ -47,12 +47,23 @@ def eval_report_endpoint() -> dict[str, Any]:
 
 @router.get("/api/next-order-id", tags=["Demo Helper"])
 def get_next_unused_order_id() -> dict[str, Any]:
-    used = sorted(set(all_order_ids()))
-    short_ids = [oid for oid in used if 1000 <= oid <= 999999]
-    next_id = max([7740, *short_ids]) + 1
-    while next_id in short_ids:
-        next_id += 1
-    return {"next_order_id": next_id, "used_orders": short_ids}
+    used_set = set(all_order_ids())
+    short_ids = sorted(oid for oid in used_set if 1000 <= oid <= 999999)
+
+    # Always pick the smallest unused order IDs starting from 7741 so large/random
+    # orders (e.g. #465638 or #999999) never push suggestions to huge numbers.
+    unused: list[int] = []
+    candidate = 7741
+    while len(unused) < 3:
+        if candidate not in used_set:
+            unused.append(candidate)
+        candidate += 1
+
+    return {
+        "next_order_id": unused[0],
+        "next_order_ids": unused,
+        "used_orders": short_ids,
+    }
 
 
 @router.post("/api/dev/reset-quota", tags=["Dev Tools"])

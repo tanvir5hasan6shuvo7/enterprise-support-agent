@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#18181b"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3f3f46"/>
+      <stop offset="100%" stop-color="#27272a"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#bg)"/>
+  <rect x="40" y="36" width="720" height="428" rx="18" fill="#111113" stroke="#27272a" stroke-width="2"/>
+  <rect x="64" y="60" width="210" height="32" rx="16" fill="#ef4444" fill-opacity="0.16" stroke="#ef4444" stroke-opacity="0.45"/>
+  <text x="169" y="81" text-anchor="middle" fill="#fca5a5" font-family="system-ui, sans-serif" font-size="13" font-weight="600">CUSTOMER PHOTO PROOF</text>
+  <text x="736" y="81" text-anchor="end" fill="#71717a" font-family="monospace" font-size="12">SHA-256 VERIFIED · JPG</text>
+  <g transform="translate(220, 125)">
+    <rect x="0" y="30" width="360" height="220" rx="16" fill="url(#box)" stroke="#52525b" stroke-width="2"/>
+    <ellipse cx="180" cy="135" rx="78" ry="62" fill="#18181b" stroke="#71717a" stroke-width="3"/>
+    <path d="M135 88 L172 132 L154 156 L195 190" fill="none" stroke="#ef4444" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M172 132 L212 115" fill="none" stroke="#ef4444" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="172" cy="132" r="24" fill="#ef4444" fill-opacity="0.15" stroke="#ef4444" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="180" y="230" text-anchor="middle" fill="#e4e4e7" font-family="system-ui, sans-serif" font-size="14" font-weight="600">Cracked Ceramic Hopper / Impact Damage</text>
+  </g>
+  <rect x="64" y="394" width="672" height="46" rx="10" fill="#18181b" stroke="#27272a"/>
+  <text x="84" y="422" fill="#a1a1aa" font-family="system-ui, sans-serif" font-size="13">Captured upon delivery · Visible fracture on upper casing &amp; dented corner seal</text>
+</svg>

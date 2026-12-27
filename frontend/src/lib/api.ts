@@ -25,6 +25,8 @@ export interface ChatApiResponse {
   api_calls_used?: number;
   cached?: boolean;
   request_id?: string;
+  cod_payout_ticket_id?: string | null;
+  cod_payout_amount?: number | null;
 }
 
 export interface ChatMessage {
@@ -183,10 +185,48 @@ export function loadSavedSessions(): ChatSession[] {
   }
 }
 
+function passesLuhn(digits: string): boolean {
+  let total = 0;
+  for (let i = 0; i < digits.length; i += 1) {
+    let n = digits.charCodeAt(digits.length - 1 - i) - 48;
+    if (i % 2 === 1) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    total += n;
+  }
+  return total % 10 === 0;
+}
+
+export function redactSensitiveInfo(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(/\bgsk_[A-Za-z0-9]{16,}\b/g, "[REDACTED_API_KEY]")
+    .replace(/\bhf_[A-Za-z0-9]{16,}\b/g, "[REDACTED_API_KEY]")
+    .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_API_KEY]")
+    .replace(/\bBearer\s+[A-Za-z0-9._\-]{16,}\b/gi, "Bearer [REDACTED_TOKEN]")
+    .replace(/\b(password|passwd|pwd)\s*[:=]\s*\S+/gi, "$1: [REDACTED]")
+    .replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[REDACTED_SSN]")
+    .replace(/(?<!\d)(?:\d[ -]?){13,19}(?!\d)/g, (match) => {
+      const digits = match.replace(/\D/g, "");
+      return digits.length >= 13 && digits.length <= 19 && passesLuhn(digits)
+        ? "[REDACTED_CARD]"
+        : match;
+    });
+}
+
 export function saveSessions(sessions: ChatSession[]): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
+    const sanitized = sessions.map((session) => ({
+      ...session,
+      title: redactSensitiveInfo(session.title),
+      messages: session.messages.map((msg) => ({
+        ...msg,
+        content: redactSensitiveInfo(msg.content),
+      })),
+    }));
+    window.localStorage.setItem(SESSIONS_KEY, JSON.stringify(sanitized));
   } catch {
     // Ignore storage quota errors
   }
@@ -244,10 +284,21 @@ export interface ChatStreamHandlers {
   onToken?: (delta: string) => void;
 }
 
+export interface ChatExtraMetadata {
+  order_id?: string;
+  customer_id?: string;
+  customer_name?: string;
+  refund_amount?: number;
+  payment_method?: "CARD" | "COD" | "B2B_BANK";
+  delivery_status?: "DELIVERED" | "IN_TRANSIT";
+  evidence_urls?: Array<{ type: string; url: string; label?: string }>;
+}
+
 export async function sendChatMessageStream(
   threadId: string,
   message: string,
-  handlers: ChatStreamHandlers = {}
+  handlers: ChatStreamHandlers = {},
+  extra: ChatExtraMetadata = {}
 ): Promise<ChatApiResponse> {
   const res = await fetch(`${API_BASE_URL}/api/chat/stream`, {
     method: "POST",
@@ -256,7 +307,7 @@ export async function sendChatMessageStream(
       Accept: "text/event-stream",
       "X-Client-ID": getOrCreateClientId(),
     },
-    body: JSON.stringify({ thread_id: threadId, message }),
+    body: JSON.stringify({ thread_id: threadId, message, ...extra }),
   });
 
   if (!res.ok) {
@@ -408,6 +459,23 @@ export async function fetchNextOrderId(): Promise<number | null> {
     return data && typeof data.next_order_id === "number" ? data.next_order_id : null;
   } catch {
     return null;
+  }
+}
+
+export async function fetchNextOrderIds(): Promise<number[]> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/next-order-id`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    if (Array.isArray(data?.next_order_ids) && data.next_order_ids.length >= 2) {
+      return data.next_order_ids.filter((n: unknown): n is number => typeof n === "number");
+    }
+    if (typeof data?.next_order_id === "number") {
+      return [data.next_order_id, data.next_order_id + 1];
+    }
+    return [];
+  } catch {
+    return [];
   }
 }
 

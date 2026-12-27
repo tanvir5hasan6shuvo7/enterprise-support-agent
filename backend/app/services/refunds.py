@@ -17,9 +17,19 @@ _ORDER_ID_RE = re.compile(
 )
 
 
+def extract_all_order_ids(text: str) -> list[str]:
+    """Return all unique labelled order IDs in appearance order (never bare dollar amounts)."""
+    seen: list[str] = []
+    for match in _ORDER_ID_RE.finditer(text or ""):
+        oid = match.group(1)
+        if oid not in seen:
+            seen.append(oid)
+    return seen
+
+
 def extract_order_id(text: str) -> str | None:
-    m = _ORDER_ID_RE.search(text or "")
-    return m.group(1) if m else None
+    ids = extract_all_order_ids(text)
+    return ids[0] if ids else None
 
 
 def _db_path():

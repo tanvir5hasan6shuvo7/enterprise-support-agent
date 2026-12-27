@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import threading
 import time
 from typing import Any
@@ -12,13 +13,14 @@ from langgraph.types import Command
 from app.automation.n8n_notifier import notify_n8n
 from app.config import settings
 from app.graph.nodes import (
-    build_answer_prompt,
+    build_answer_messages,
     classify_action_node,
     clean_llm_answer,
     retrieve_node,
     rewrite_query_node,
     stream_groq_with_fallback,
 )
+from app.guardrails import detect_prompt_injection
 from app.hitl.queue_store import get_hitl_queue_store
 from app.intent import is_high_risk_query
 from app.logging_config import get_request_id
@@ -34,7 +36,11 @@ from app.services.quota import (
     get_current_quota,
     resolve_client_key,
 )
-from app.services.refunds import extract_order_id, is_already_refunded
+from app.services.refunds import extract_all_order_ids, extract_order_id, is_already_refunded
+from app.services.supervisors import (
+    create_approval_ticket,
+    get_approved_cod_ticket_for_thread,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -51,6 +57,32 @@ def _sse_event(event_name: str, payload: dict[str, Any]) -> str:
     return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def _check_cod_undelivered_fraud(req: ChatRequest) -> str | None:
+    """Block cash refund requests on Cash-on-Delivery orders that have not been delivered/paid yet."""
+    pm = (req.payment_method or "CARD").upper()
+    ds = (req.delivery_status or "DELIVERED").upper()
+    if pm == "COD" and ds == "IN_TRANSIT" and "refund" in req.message.lower():
+        oid = req.order_id or extract_order_id(req.message) or "your COD order"
+        return (
+            f"Refund Blocked (COD Fraud Guard): {oid} is a Cash-on-Delivery order that is still "
+            "In-Transit and has not been delivered or paid for yet. Because no payment has been collected, "
+            "a cash refund cannot be issued — please request an Order Cancellation instead."
+        )
+    return None
+
+
+def _extract_refund_amount(text: str, explicit_amount: float | None = None) -> float:
+    if explicit_amount is not None and explicit_amount > 0:
+        return float(explicit_amount)
+    match = re.search(r"\$\s*(\d{1,6}(?:,\d{3})*(?:\.\d{1,2})?)", text or "")
+    if match:
+        try:
+            return float(match.group(1).replace(",", ""))
+        except ValueError:
+            pass
+    return 185.0
+
+
 async def _handle_interrupt_pause(
     *,
     thread_id: str,
@@ -58,6 +90,7 @@ async def _handle_interrupt_pause(
     values: dict[str, Any],
     calls_used: int,
     req_id: str,
+    chat_req: ChatRequest | None = None,
 ) -> AgentResponse:
     action_type = str(
         interrupt_payload.get("action_type") or values.get("action_type") or "sensitive_action"
@@ -72,10 +105,68 @@ async def _handle_interrupt_pause(
         action_type=action_type,
         payload=inner_payload,
     )
+
+    # Create individual multi-supervisor approval ticket(s) — supports 1 or multiple orders in a single message
+    raw_query = (chat_req.message if chat_req else None) or str(inner_payload.get("query") or "")
+    payload_order_ids = inner_payload.get("order_ids")
+    if isinstance(payload_order_ids, list) and payload_order_ids:
+        target_order_ids = [str(o) for o in payload_order_ids]
+    else:
+        extracted_all = extract_all_order_ids(raw_query)
+        if extracted_all:
+            target_order_ids = extracted_all
+        else:
+            fallback_oid = (
+                (chat_req.order_id if chat_req and chat_req.order_id else None)
+                or str(inner_payload.get("order_id") or "")
+                or "N/A"
+            )
+            target_order_ids = [fallback_oid]
+
+    refund_amount = (
+        0.0
+        if action_type == "account_delete"
+        else _extract_refund_amount(raw_query, chat_req.refund_amount if chat_req else None)
+    )
+    created_tickets: list[dict[str, Any]] = []
+    for idx, oid in enumerate(target_order_ids):
+        # Give each order in a multi-order message its own unique thread key after the first
+        # so create_approval_ticket never collapses multiple orders into one ticket.
+        ticket_thread_id = thread_id if idx == 0 else f"{thread_id}::ord-{oid}"
+        t = create_approval_ticket(
+            thread_id=ticket_thread_id,
+            order_id=oid,
+            customer_id=(chat_req.customer_id if chat_req and chat_req.customer_id else "CUST-STORE"),
+            customer_name=(chat_req.customer_name if chat_req and chat_req.customer_name else "Storefront Customer"),
+            refund_amount=refund_amount,
+            reason=raw_query[:300] or f"Customer requested {action_type}",
+            ai_summary=(
+                f"AI Agent paused {action_type} for {oid} (${refund_amount:,.2f}, "
+                f"{(chat_req.payment_method if chat_req else 'CARD').upper()} · "
+                f"{(chat_req.delivery_status if chat_req else 'DELIVERED').upper()}). "
+                f"{'High-value approval ($500+) requires Finance Manager review.' if refund_amount >= 500 else 'Eligible for Support Lead review.'}"
+            ),
+            evidence_urls=(chat_req.evidence_urls if chat_req else []),
+            action_type=action_type,
+            payment_method=(chat_req.payment_method if chat_req else "CARD"),
+            delivery_status=(chat_req.delivery_status if chat_req else "DELIVERED"),
+        )
+        created_tickets.append(t)
+
+    ticket = created_tickets[0]
+    ticket_ids = [t["id"] for t in created_tickets]
+    enriched_interrupt = dict(interrupt_payload)
+    enriched_interrupt["ticket_id"] = ticket["id"]
+    enriched_interrupt["ticket_ids"] = ticket_ids
+    enriched_interrupt["order_ids"] = [t["order_id"] for t in created_tickets]
+    enriched_interrupt["refund_amount"] = ticket["refund_amount"]
+    enriched_interrupt["ai_risk_score"] = ticket["ai_risk_score"]
+
     automation_info = await asyncio.to_thread(
         notify_n8n,
         "hitl.pending_approval",
         {
+            "ticket_id": ticket["id"],
             "thread_id": thread_id,
             "action_type": action_type,
             "payload": inner_payload,
@@ -88,9 +179,9 @@ async def _handle_interrupt_pause(
         action_type=action_type,
         status="dispatched" if dispatched else "paused",
         detail=(
-            "Paused execution and notified supervisor via n8n webhook."
+            f"Ticket {ticket['id']} created & supervisor notified via n8n webhook."
             if dispatched
-            else f"Paused execution for supervisor review (n8n skipped: {automation_info.get('reason', 'unconfigured')})."
+            else f"Ticket {ticket['id']} created for supervisor review (n8n skipped: {automation_info.get('reason', 'unconfigured')})."
         ),
         request_id=req_id,
     )
@@ -99,7 +190,7 @@ async def _handle_interrupt_pause(
         status="pending_approval",
         citations=values.get("citations", []),
         retrieved_sources=values.get("retrieved_docs", []),
-        interrupt_payload=interrupt_payload,
+        interrupt_payload=enriched_interrupt,
         automation=automation_info,
         api_calls_used=calls_used,
         request_id=req_id,
@@ -117,7 +208,27 @@ async def chat_endpoint(
     client_key = resolve_client_key(request, x_client_id)
     ensure_quota_available(client_key)
 
-    high_risk = is_high_risk_query(req.message)
+    cod_block_msg = _check_cod_undelivered_fraud(req)
+    if cod_block_msg:
+        calls_used = get_current_quota(client_key)
+        record_audit_event(
+            event="guardrail.cod_undelivered_refund_blocked",
+            action_type="cod_fraud_guard",
+            status="blocked",
+            detail=f"Blocked refund on unpaid in-transit COD order ({req.order_id or 'unknown'}).",
+            request_id=req_id,
+        )
+        return AgentResponse(
+            thread_id=req.thread_id,
+            status="completed",
+            response=cod_block_msg,
+            citations=[],
+            retrieved_sources=[],
+            api_calls_used=calls_used,
+            request_id=req_id,
+        )
+
+    high_risk = is_high_risk_query(req.message) or bool(detect_prompt_injection(req.message))
     cached = None if high_risk else get_cached(req.message)
     if cached is not None:
         calls_used = get_current_quota(client_key)
@@ -217,6 +328,7 @@ async def chat_endpoint(
             values=values,
             calls_used=calls_used,
             req_id=req_id,
+            chat_req=req,
         )
     else:
         final_text = str(values.get("final_response") or "")
@@ -230,6 +342,14 @@ async def chat_endpoint(
             request_id=req_id,
         )
         action_type = str(values.get("action_type") or "none")
+        if action_type == "blocked_injection":
+            record_audit_event(
+                event="guardrail.prompt_injection_blocked",
+                action_type="blocked_injection",
+                status="blocked",
+                detail=f"Blocked prompt injection attempt ({values.get('action_payload', {}).get('blocked_rule', 'rule')}).",
+                request_id=req_id,
+            )
         if not high_risk and action_type == "none" and final_text:
             set_cached(
                 req.message,
@@ -271,7 +391,36 @@ async def chat_stream_endpoint(
     client_key = resolve_client_key(request, x_client_id)
     ensure_quota_available(client_key)
 
-    high_risk = is_high_risk_query(req.message)
+    cod_block_msg = _check_cod_undelivered_fraud(req)
+    if cod_block_msg:
+        calls_used = get_current_quota(client_key)
+        record_audit_event(
+            event="guardrail.cod_undelivered_refund_blocked",
+            action_type="cod_fraud_guard",
+            status="blocked",
+            detail=f"Blocked refund on unpaid in-transit COD order ({req.order_id or 'unknown'}).",
+            request_id=req_id,
+        )
+        blocked_res = AgentResponse(
+            thread_id=req.thread_id,
+            status="completed",
+            response=cod_block_msg,
+            citations=[],
+            retrieved_sources=[],
+            api_calls_used=calls_used,
+            request_id=req_id,
+        )
+
+        async def _cod_blocked_stream():
+            yield _sse_event("done", blocked_res.model_dump())
+
+        return StreamingResponse(
+            _cod_blocked_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    high_risk = is_high_risk_query(req.message) or bool(detect_prompt_injection(req.message))
     cached = None if high_risk else get_cached(req.message)
     if cached is not None:
         calls_used = get_current_quota(client_key)
@@ -341,8 +490,16 @@ async def chat_stream_endpoint(
             cls = await asyncio.to_thread(classify_action_node, state)
             state.update(cls)
 
-            # Fast precheck response (missing order ID or duplicate refund)
+            # Fast precheck response (prompt injection block, missing order ID, or duplicate refund)
             if state.get("precheck_response"):
+                if state.get("action_type") == "blocked_injection":
+                    record_audit_event(
+                        event="guardrail.prompt_injection_blocked",
+                        action_type="blocked_injection",
+                        status="blocked",
+                        detail=f"Blocked prompt injection attempt ({state.get('action_payload', {}).get('blocked_rule', 'rule')}).",
+                        request_id=req_id,
+                    )
                 final_res = AgentResponse(
                     thread_id=req.thread_id,
                     status="completed",
@@ -397,6 +554,7 @@ async def chat_stream_endpoint(
                         values=values,
                         calls_used=calls_used,
                         req_id=req_id,
+                        chat_req=req,
                     )
                     latency_ms = (time.perf_counter() - started_at) * 1000
                     record_trace(
@@ -440,13 +598,13 @@ async def chat_stream_endpoint(
             )
 
             # 4. Real token-by-token streaming via worker thread + asyncio.Queue
-            prompt = build_answer_prompt(req.message, docs)
+            system_prompt, user_prompt = build_answer_messages(req.message, docs)
             loop = asyncio.get_running_loop()
             queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
             def _producer() -> None:
                 try:
-                    for delta in stream_groq_with_fallback(prompt):
+                    for delta in stream_groq_with_fallback(user_prompt, system_prompt=system_prompt):
                         loop.call_soon_threadsafe(queue.put_nowait, ("token", delta))
                     loop.call_soon_threadsafe(queue.put_nowait, ("end", None))
                 except Exception as exc:
@@ -558,6 +716,12 @@ def get_thread_status(thread_id: str, request: Request) -> dict[str, Any]:
         except Exception:
             logger.exception("Failed reading graph state for thread_id=%s", thread_id)
 
+    cod_ticket = (
+        get_approved_cod_ticket_for_thread(thread_id)
+        if queue_status != "rejected"
+        else None
+    )
+    needs_cod_payout = bool(cod_ticket and not cod_ticket.get("payout_preference"))
     return {
         "thread_id": thread_id,
         "status": "rejected" if queue_status == "rejected" else "completed",
@@ -565,6 +729,8 @@ def get_thread_status(thread_id: str, request: Request) -> dict[str, Any]:
         "citations": citations,
         "retrieved_sources": retrieved_sources,
         "reviewer_note": item.get("reviewer_note", ""),
+        "cod_payout_ticket_id": cod_ticket["id"] if needs_cod_payout else None,
+        "cod_payout_amount": cod_ticket["refund_amount"] if needs_cod_payout else None,
     }
 
 

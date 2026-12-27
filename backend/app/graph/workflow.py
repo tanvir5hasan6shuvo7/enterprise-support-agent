@@ -20,11 +20,15 @@ def _route_after_classify(state: SupportAgentState) -> str:
 
 
 def _route_after_retrieve(state: SupportAgentState) -> str:
+    # High-risk HITL actions pause immediately after attaching initial policy context
+    # without spending 2 extra LLM rewrite loops before supervisor review.
+    if state.get("requires_hitl"):
+        return "hitl_approval"
     if state.get("is_sufficient"):
-        return "hitl_approval" if state.get("requires_hitl") else "execute_or_respond"
+        return "execute_or_respond"
     if state.get("rewrite_count", 0) < settings.max_rewrite_attempts:
         return "rewrite_query"
-    return "hitl_approval" if state.get("requires_hitl") else "execute_or_respond"
+    return "execute_or_respond"
 
 
 def build_support_graph(checkpointer: SqliteSaver):

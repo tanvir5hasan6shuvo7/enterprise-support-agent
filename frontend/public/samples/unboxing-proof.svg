@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+  <defs>
+    <linearGradient id="vbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#vbg)"/>
+  <rect x="40" y="36" width="720" height="428" rx="18" fill="#0c1220" stroke="#1e293b" stroke-width="2"/>
+  <rect x="64" y="60" width="225" height="32" rx="16" fill="#10b981" fill-opacity="0.15" stroke="#10b981" stroke-opacity="0.45"/>
+  <text x="176" y="81" text-anchor="middle" fill="#6ee7b7" font-family="system-ui, sans-serif" font-size="13" font-weight="600">UNBOXING VIDEO PROOF · 0:18</text>
+  <text x="736" y="81" text-anchor="end" fill="#64748b" font-family="monospace" font-size="12">1080P · MP4 PREVIEW</text>
+  <rect x="110" y="115" width="580" height="260" rx="14" fill="#111827" stroke="#334155" stroke-width="2"/>
+  <circle cx="400" cy="245" r="44" fill="#10b981" fill-opacity="0.2" stroke="#10b981" stroke-width="2.5"/>
+  <polygon points="388,225 424,245 388,265" fill="#6ee7b7"/>
+  <text x="400" y="330" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, sans-serif" font-size="15" font-weight="600">Unboxing Inspection — Seal Opened &amp; Gauge Fault Demonstrated</text>
+  <rect x="110" y="396" width="580" height="8" rx="4" fill="#1e293b"/>
+  <rect x="110" y="396" width="220" height="8" rx="4" fill="#10b981"/>
+  <text x="110" y="432" fill="#94a3b8" font-family="monospace" font-size="12">00:07 / 00:18 · Timestamped delivery unboxing verification</text>
+</svg>

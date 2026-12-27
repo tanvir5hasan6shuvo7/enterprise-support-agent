@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Bot,
@@ -116,6 +117,18 @@ export function HeaderBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            href="/"
+            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+          >
+            Storefront
+          </Link>
+          <Link
+            href="/supervisor/login"
+            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-500"
+          >
+            Supervisor Console
+          </Link>
           <a
             href="https://github.com/tanvir5hasan6shuvo7/enterprise-support-agent"
             target="_blank"

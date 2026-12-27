@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     # (public sandbox where the visitor plays the supervisor).
     admin_api_token: str = ""
     demo_mode: bool = False
+    jwt_secret_key: str = "enterprise-support-jwt-secret-2026"
+    jwt_expire_minutes: int = 480
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 

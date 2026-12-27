@@ -2,10 +2,16 @@ from app.db import connect
 from app.rag.hybrid_retriever import DEFAULT_DOCUMENTS
 from app.services.refunds import (
     all_order_ids,
+    extract_all_order_ids,
     extract_order_id,
     is_already_refunded,
     mark_refund_processed,
 )
+
+
+def test_extract_all_order_ids_supports_multi_order_requests():
+    msg = "Please refund my orders #9201, #9202, and order 9203 for $500 total."
+    assert extract_all_order_ids(msg) == ["9201", "9202", "9203"]
 
 
 def test_default_refund_policy_includes_dollar_threshold():

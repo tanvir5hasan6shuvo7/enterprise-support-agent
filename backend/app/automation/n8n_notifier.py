@@ -8,7 +8,8 @@ _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
 def _is_retryable_error(exc: BaseException) -> bool:
-    if isinstance(exc, (httpx.TimeoutException, httpx.ConnectError)):
+    # Fail fast on ConnectError (e.g. local n8n offline) so HITL never blocks for 3+ seconds
+    if isinstance(exc, httpx.TimeoutException):
         return True
     if isinstance(exc, httpx.HTTPStatusError):
         return exc.response.status_code in _RETRYABLE_STATUS_CODES
@@ -31,10 +32,11 @@ def notify_n8n(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
         headers["X-N8N-Webhook-Secret"] = settings.n8n_webhook_secret
 
     try:
-        with httpx.Client(timeout=settings.n8n_timeout_seconds) as client:
+        timeout = min(float(settings.n8n_timeout_seconds), 2.0)
+        with httpx.Client(timeout=timeout) as client:
             for attempt in Retrying(
-                stop=stop_after_attempt(3),
-                wait=wait_exponential(multiplier=1, min=1, max=4),
+                stop=stop_after_attempt(2),
+                wait=wait_exponential(multiplier=0.25, min=0.25, max=0.75),
                 retry=retry_if_exception(_is_retryable_error),
                 reraise=True,
             ):
