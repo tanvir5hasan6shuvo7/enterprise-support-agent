@@ -96,6 +96,8 @@ export default function TelemetryPage() {
             </Link>
             <Link
               href="/supervisor/login"
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500"
             >
               <ShieldCheck className="h-3.5 w-3.5" />

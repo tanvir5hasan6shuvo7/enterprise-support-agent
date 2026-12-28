@@ -723,6 +723,8 @@ export function StorefrontClient() {
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/supervisor/login"
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-500"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -989,6 +991,7 @@ export function StorefrontClient() {
                       <Link
                         href="/supervisor/login"
                         target="_blank"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-amber-400"
                       >
                         Open Supervisor Console
