@@ -694,16 +694,16 @@ export function StorefrontClient() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-zinc-950 text-zinc-100">
       {/* Top SaaS Navigation Bar */}
       <header className="sticky top-0 z-20 border-b border-zinc-800/90 bg-zinc-950/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
               <ShoppingBag className="h-5 w-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-sm font-semibold tracking-tight text-zinc-100 sm:text-base">
                   Artisan Brew Co.
                 </h1>
@@ -789,10 +789,10 @@ export function StorefrontClient() {
       {/* Dual-Column Storefront + Embedded AI Support Chat */}
       <main className="mx-auto grid max-w-[1400px] grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-12">
         {/* Left: Fresh Unrefunded Shopify Orders & GDPR Account Deletion */}
-        <div className="space-y-4 lg:col-span-5">
-          <Card className="border-zinc-800 bg-zinc-900/60 text-zinc-100">
+        <div className="min-w-0 max-w-full space-y-4 lg:col-span-5">
+          <Card className="w-full max-w-full border-zinc-800 bg-zinc-900/60 text-zinc-100">
             <CardHeader className="pb-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2 text-sm">
                   <Package className="h-4 w-4 text-emerald-400" />
                   Recent Shopify Orders (Unrefunded)
@@ -884,6 +884,7 @@ export function StorefrontClient() {
                 <Link
                   href="/supervisor/login"
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="font-medium text-emerald-300 underline underline-offset-2"
                 >
                   Supervisor Console
@@ -898,8 +899,8 @@ export function StorefrontClient() {
         </div>
 
         {/* Right: Embedded AI Customer Chat Widget */}
-        <div className="lg:col-span-7">
-          <Card className="flex h-[calc(100vh-120px)] min-h-[580px] flex-col border-zinc-800 bg-zinc-900/60 text-zinc-100">
+        <div className="min-w-0 max-w-full lg:col-span-7">
+          <Card className="flex h-[calc(100vh-120px)] min-h-[580px] w-full max-w-full flex-col border-zinc-800 bg-zinc-900/60 text-zinc-100">
             <CardHeader className="flex flex-row items-center justify-between border-b border-zinc-800 px-4 py-3">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">

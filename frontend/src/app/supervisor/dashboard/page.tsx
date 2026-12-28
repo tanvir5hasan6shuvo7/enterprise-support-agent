@@ -283,16 +283,16 @@ export default function SupervisorDashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-zinc-950 text-zinc-100">
       {/* Top Supervisor Console Header */}
       <header className="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
               <ShieldCheck className="h-5 w-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-sm font-semibold text-zinc-100 sm:text-base">
                   Multi-Supervisor Approval Console
                 </h1>
@@ -393,9 +393,9 @@ export default function SupervisorDashboardPage() {
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Left 8 cols: Approval Ticket Queue */}
-          <div className="space-y-4 lg:col-span-8">
+          <div className="min-w-0 max-w-full space-y-4 lg:col-span-8">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {(["PENDING", "APPROVED", "REJECTED", "ALL"] as const).map((tab) => {
                   const count = ticketCounts[tab] ?? 0;
                   const alertPending =
@@ -814,10 +814,10 @@ export default function SupervisorDashboardPage() {
           </div>
 
           {/* Right 4 cols: Immutable Team Audit Trail */}
-          <div className="lg:col-span-4">
-            <Card className="border-zinc-800 bg-zinc-900/60 text-zinc-100">
+          <div className="min-w-0 max-w-full lg:col-span-4">
+            <Card className="w-full max-w-full border-zinc-800 bg-zinc-900/60 text-zinc-100">
               <CardHeader className="pb-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <CardTitle className="text-sm font-semibold">
                     Immutable Team Audit Trail
                   </CardTitle>

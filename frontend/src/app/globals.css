@@ -121,10 +121,16 @@
   * {
     @apply border-border outline-ring/50;
   }
-  body {
-    @apply bg-background text-foreground;
-  }
   html {
-    @apply font-sans;
+    @apply font-sans bg-zinc-950 text-zinc-100;
+    background-color: #09090b;
+    overflow-x: clip;
+    max-width: 100%;
+  }
+  body {
+    @apply bg-zinc-950 text-zinc-100;
+    background-color: #09090b;
+    overflow-x: clip;
+    max-width: 100%;
   }
 }
