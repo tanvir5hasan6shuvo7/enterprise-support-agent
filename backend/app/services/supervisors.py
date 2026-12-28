@@ -568,6 +568,24 @@ def get_ticket_by_id(ticket_id: str) -> dict[str, Any] | None:
     return _row_to_ticket(row) if row is not None else None
 
 
+def get_ticket_counts() -> dict[str, int]:
+    """Return live counts across PENDING, APPROVED, REJECTED, and ALL tickets."""
+    counts = {"PENDING": 0, "APPROVED": 0, "REJECTED": 0, "ALL": 0}
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT status, COUNT(*) AS c FROM approval_tickets GROUP BY status"
+        ).fetchall()
+    total = 0
+    for r in rows:
+        st = str(r["status"] or "").upper()
+        c = int(r["c"] or 0)
+        total += c
+        if st in counts:
+            counts[st] = c
+    counts["ALL"] = total
+    return counts
+
+
 def list_tickets(
     status: str | None = None,
     payment_method: str | None = None,

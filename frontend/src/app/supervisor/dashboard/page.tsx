@@ -49,12 +49,19 @@ import {
   type EvidenceItem,
   type SupervisorAuditLog,
   type SupervisorProfile,
+  type TicketCounts,
 } from "@/lib/supervisorApi";
 
 export default function SupervisorDashboardPage() {
   const router = useRouter();
   const [supervisor, setSupervisor] = useState<SupervisorProfile | null>(null);
   const [tickets, setTickets] = useState<ApprovalTicket[]>([]);
+  const [ticketCounts, setTicketCounts] = useState<TicketCounts>({
+    PENDING: 0,
+    APPROVED: 0,
+    REJECTED: 0,
+    ALL: 0,
+  });
   const [auditLogs, setAuditLogs] = useState<SupervisorAuditLog[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("PENDING");
   const [paymentFilter, setPaymentFilter] = useState<string>("ALL");
@@ -103,6 +110,9 @@ export default function SupervisorDashboardPage() {
         ]);
         setSupervisor(ticketRes.supervisor);
         setTickets(ticketRes.tickets);
+        if (ticketRes.counts) {
+          setTicketCounts(ticketRes.counts);
+        }
         setAuditLogs(logs);
       } catch (err) {
         if (err instanceof Error && err.message === "UNAUTHORIZED") {
@@ -272,8 +282,6 @@ export default function SupervisorDashboardPage() {
     router.push("/supervisor/login");
   }
 
-  const pendingCount = tickets.filter((t) => t.status === "PENDING").length;
-
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       {/* Top Supervisor Console Header */}
@@ -386,24 +394,44 @@ export default function SupervisorDashboardPage() {
           <div className="space-y-4 lg:col-span-8">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                {["PENDING", "APPROVED", "REJECTED", "ALL"].map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => {
-                      setStatusFilter(tab);
-                      if (tab !== "APPROVED") setPaymentFilter("ALL");
-                    }}
-                    className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
-                      statusFilter === tab
-                        ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-500/25"
-                        : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:bg-zinc-800 hover:text-zinc-100"
-                    }`}
-                  >
-                    {tab}
-                    {tab === "PENDING" && pendingCount > 0 ? ` (${pendingCount})` : ""}
-                  </button>
-                ))}
+                {(["PENDING", "APPROVED", "REJECTED", "ALL"] as const).map((tab) => {
+                  const count = ticketCounts[tab] ?? 0;
+                  const alertPending =
+                    tab === "PENDING" && statusFilter !== "PENDING" && count > 0;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter(tab);
+                        if (tab !== "APPROVED") setPaymentFilter("ALL");
+                      }}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                        statusFilter === tab
+                          ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-500/25"
+                          : alertPending
+                          ? "border-amber-500/60 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                          : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:bg-zinc-800 hover:text-zinc-100"
+                      }`}
+                    >
+                      {alertPending && (
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+                      )}
+                      <span>{tab}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                          alertPending
+                            ? "bg-amber-500/25 text-amber-100"
+                            : statusFilter === tab
+                            ? "bg-emerald-500/25 text-emerald-100"
+                            : "bg-zinc-800 text-zinc-300"
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
               {statusFilter === "APPROVED" ? (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -631,7 +659,11 @@ export default function SupervisorDashboardPage() {
                                   size="sm"
                                   disabled={busyTicketId === ticket.id || lockedByOther}
                                   onClick={() => handleClaim(ticket.id)}
-                                  className="h-8 border-zinc-700 bg-zinc-950 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+                                  className={`h-8 text-xs ${
+                                    busyTicketId === ticket.id || lockedByOther
+                                      ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
+                                      : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800"
+                                  }`}
                                 >
                                   <Lock className="mr-1.5 h-3 w-3 text-amber-300" />
                                   {lockedByOther
@@ -659,7 +691,11 @@ export default function SupervisorDashboardPage() {
                                     busyTicketId === ticket.id || exceedsLimit
                                   }
                                   onClick={() => requestDecision(ticket, true)}
-                                  className="h-8 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+                                  className={`h-8 text-xs font-semibold ${
+                                    busyTicketId === ticket.id || exceedsLimit
+                                      ? "cursor-not-allowed bg-zinc-800 text-zinc-500"
+                                      : "bg-emerald-600 text-white hover:bg-emerald-500"
+                                  }`}
                                 >
                                   <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
                                   {ticket.refund_amount > 0

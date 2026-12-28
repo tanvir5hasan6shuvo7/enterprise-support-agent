@@ -41,6 +41,7 @@ import {
   type InterruptPayload,
 } from "@/lib/api";
 import {
+  fetchCustomerPayoutStatus,
   resolveMediaUrl,
   submitCodPayoutPreference,
   uploadCustomerEvidence,
@@ -154,6 +155,7 @@ interface PersistedStoreChat {
   pendingInterrupt: InterruptPayload | null;
   pendingTicketId: string | null;
   codPayoutPrompt?: { ticketId: string; amount: number } | null;
+  awaitingPayoutTicketId?: string | null;
 }
 
 const DEFAULT_WELCOME_MESSAGE: ChatMessage = {
@@ -186,6 +188,10 @@ function loadPersistedStoreChat(): PersistedStoreChat | null {
           ? parsed.pendingTicketId
           : null,
       codPayoutPrompt: parsed.codPayoutPrompt ?? null,
+      awaitingPayoutTicketId:
+        typeof parsed.awaitingPayoutTicketId === "string"
+          ? parsed.awaitingPayoutTicketId
+          : null,
     };
   } catch {
     return null;
@@ -200,6 +206,7 @@ function savePersistedStoreChat(state: PersistedStoreChat): void {
       pendingInterrupt: state.pendingInterrupt,
       pendingTicketId: state.pendingTicketId,
       codPayoutPrompt: state.codPayoutPrompt ?? null,
+      awaitingPayoutTicketId: state.awaitingPayoutTicketId ?? null,
       messages: state.messages.map((m) => ({
         ...m,
         streaming: false,
@@ -262,6 +269,9 @@ export function StorefrontClient() {
     ticketId: string;
     amount: number;
   } | null>(null);
+  const [awaitingPayoutTicketId, setAwaitingPayoutTicketId] = useState<
+    string | null
+  >(null);
   const [codMethod, setCodMethod] = useState<
     "" | "STORE_CREDIT" | "BANK_TRANSFER" | "STRIPE_PAYOUT" | "PAYPAL"
   >("");
@@ -304,6 +314,9 @@ export function StorefrontClient() {
         if (saved.codPayoutPrompt) {
           setCodPayoutPrompt(saved.codPayoutPrompt);
         }
+        if (saved.awaitingPayoutTicketId) {
+          setAwaitingPayoutTicketId(saved.awaitingPayoutTicketId);
+        }
       }
       setHydratedChat(true);
     }, 0);
@@ -336,6 +349,7 @@ export function StorefrontClient() {
       pendingInterrupt,
       pendingTicketId,
       codPayoutPrompt,
+      awaitingPayoutTicketId,
     });
   }, [
     hydratedChat,
@@ -344,6 +358,7 @@ export function StorefrontClient() {
     pendingInterrupt,
     pendingTicketId,
     codPayoutPrompt,
+    awaitingPayoutTicketId,
   ]);
 
   useEffect(() => {
@@ -354,13 +369,25 @@ export function StorefrontClient() {
   useEffect(() => {
     if (!pendingInterrupt || !threadId) return;
     let cancelled = false;
-    const interval = window.setInterval(async () => {
+    const pollStatus = async () => {
       const status = await fetchThreadStatus(threadId);
       if (cancelled || !status) return;
-      if (status.status === "completed" && status.response) {
+      if (status.status === "unknown") {
+        // Stale pending state from an old session — unlock the chat safely
         setPendingInterrupt(null);
         setPendingTicketId(null);
-        if (status.cod_payout_ticket_id) {
+        setThreadId(createThreadId());
+        return;
+      }
+      if (
+        (status.status === "completed" || status.status === "rejected") &&
+        status.response
+      ) {
+        setPendingInterrupt(null);
+        setPendingTicketId(null);
+        // Rotate threadId so the next refund/GDPR request gets a clean LangGraph checkpoint
+        setThreadId(createThreadId());
+        if (status.status === "completed" && status.cod_payout_ticket_id) {
           setCodPayoutPrompt({
             ticketId: status.cod_payout_ticket_id,
             amount: Number(status.cod_payout_amount || 0),
@@ -374,7 +401,10 @@ export function StorefrontClient() {
             id: `sup-res-${Date.now()}`,
             role: "assistant",
             content:
-              status.response || "Your request has been reviewed by a supervisor.",
+              status.response ||
+              (status.status === "rejected"
+                ? "Your request was reviewed and rejected by a supervisor."
+                : "Your request has been reviewed by a supervisor."),
             timestamp: new Date().toLocaleTimeString([], {
               hour: "2-digit",
               minute: "2-digit",
@@ -384,12 +414,67 @@ export function StorefrontClient() {
         // Refresh fresh unrefunded order IDs immediately after a decision completes
         void refreshFreshOrders();
       }
+    };
+    // Check immediately on mount/reopen (don't make user wait 3s after F5 or new tab)
+    void pollStatus();
+    const interval = window.setInterval(() => {
+      void pollStatus();
     }, 3000);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
     };
   }, [pendingInterrupt, threadId, refreshFreshOrders]);
+
+  // Live 3-second polling after customer submits payout rail so they get notified the instant Finance clicks Send Payout
+  useEffect(() => {
+    if (!awaitingPayoutTicketId) return;
+    let cancelled = false;
+    const checkPayout = async () => {
+      const info = await fetchCustomerPayoutStatus(awaitingPayoutTicketId);
+      if (cancelled || !info) return;
+      if (info.payout_status === "UNKNOWN") {
+        setAwaitingPayoutTicketId(null);
+        return;
+      }
+      if (info.payout_status === "PAID") {
+        setAwaitingPayoutTicketId(null);
+        const amtStr =
+          typeof info.refund_amount === "number"
+            ? `$${info.refund_amount.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}`
+            : "your refund";
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `payout-paid-${Date.now()}`,
+            role: "assistant",
+            content: `Your refund of **${amtStr}** for **${
+              info.order_id || info.ticket_id
+            }** has been successfully sent!\n\n- **Gateway & Reference:** ${
+              info.payout_reference || "Dispatched"
+            }\n- **Destination:** ${
+              info.payout_preference || "Verified Tokenized Rail"
+            }\n- **Status:** Settled${info.paid_at ? ` (${info.paid_at})` : ""}`,
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          },
+        ]);
+      }
+    };
+    void checkPayout();
+    const timer = window.setInterval(() => {
+      void checkPayout();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [awaitingPayoutTicketId]);
 
   async function handleCodPayoutSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -402,14 +487,16 @@ export function StorefrontClient() {
         payoutMethod: codMethod,
         accountDetail: codAccountDetail,
       });
+      const submittedTicketId = codPayoutPrompt.ticketId;
       setCodPayoutPrompt(null);
       setCodAccountDetail("");
+      setAwaitingPayoutTicketId(submittedTicketId);
       setMessages((prev) => [
         ...prev,
         {
           id: `cod-ok-${Date.now()}`,
           role: "system",
-          content: `Secure COD Payout Saved (${codPayoutPrompt.ticketId}): ${res.payout_preference}. Sent directly to Finance Queue — bypassed AI/LLM and never stored unmasked.`,
+          content: `Secure Payout Rail Saved (${submittedTicketId}): ${res.payout_preference}. Sent directly to Finance Queue — you will receive a live confirmation here the moment your payout is dispatched.`,
           timestamp: new Date().toLocaleTimeString([], {
             hour: "2-digit",
             minute: "2-digit",
@@ -720,13 +807,20 @@ export function StorefrontClient() {
               </p>
             </CardHeader>
             <CardContent className="space-y-2.5">
-              {orders.map((order) => (
+              {orders.map((order) => {
+                const isCardBlocked =
+                  loading || Boolean(pendingInterrupt) || limitReached;
+                return (
                   <button
                     key={order.orderId}
                     type="button"
-                    disabled={loading || Boolean(pendingInterrupt) || limitReached}
+                    disabled={isCardBlocked}
                     onClick={() => handleSelectOrder(order)}
-                    className="w-full cursor-pointer rounded-xl border border-emerald-500/35 bg-zinc-900/95 p-3 text-left transition-colors hover:border-emerald-400/70 hover:bg-emerald-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                    className={`w-full rounded-xl border p-3 text-left transition-colors ${
+                      isCardBlocked
+                        ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
+                        : "cursor-pointer border-emerald-500/35 bg-zinc-900/95 text-zinc-100 opacity-100 hover:border-emerald-400/70 hover:bg-emerald-500/10"
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 font-mono text-xs font-semibold text-emerald-300">
@@ -767,7 +861,8 @@ export function StorefrontClient() {
                       </Badge>
                     </div>
                   </button>
-              ))}
+                );
+              })}
             </CardContent>
           </Card>
 
@@ -1052,7 +1147,11 @@ export function StorefrontClient() {
                     type="button"
                     disabled={uploading || limitReached}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-50"
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      uploading || limitReached
+                        ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
+                        : "cursor-pointer border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-emerald-500/50 hover:text-emerald-300"
+                    }`}
                   >
                     {uploading ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -1066,7 +1165,11 @@ export function StorefrontClient() {
                     type="button"
                     disabled={limitReached}
                     onClick={() => handleAttachSample(SAMPLE_PROOFS[0])}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50"
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                      limitReached
+                        ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
+                        : "cursor-pointer border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-300"
+                    }`}
                   >
                     <Camera className="h-3 w-3 text-emerald-400" />
                     Attach Broken Item Photo
@@ -1076,7 +1179,11 @@ export function StorefrontClient() {
                     type="button"
                     disabled={limitReached}
                     onClick={() => handleAttachSample(SAMPLE_PROOFS[1])}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50"
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                      limitReached
+                        ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
+                        : "cursor-pointer border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-300"
+                    }`}
                   >
                     <Film className="h-3 w-3 text-emerald-400" />
                     Attach Unboxing Video

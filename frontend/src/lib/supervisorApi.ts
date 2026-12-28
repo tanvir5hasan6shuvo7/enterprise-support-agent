@@ -227,10 +227,21 @@ export async function fetchCurrentSupervisor(): Promise<{
   return res.json();
 }
 
+export interface TicketCounts {
+  PENDING: number;
+  APPROVED: number;
+  REJECTED: number;
+  ALL: number;
+}
+
 export async function fetchSupervisorTickets(
   status?: string,
   paymentMethod?: string
-): Promise<{ supervisor: SupervisorProfile; tickets: ApprovalTicket[] }> {
+): Promise<{
+  supervisor: SupervisorProfile;
+  tickets: ApprovalTicket[];
+  counts?: TicketCounts;
+}> {
   const token = getSupervisorJwt();
   const params = new URLSearchParams();
   if (status && status !== "ALL") params.set("status", status);
@@ -373,6 +384,30 @@ export async function submitCodPayoutPreference(params: {
     throw new Error(await parseError(res));
   }
   return res.json();
+}
+
+export interface CustomerPayoutStatus {
+  ticket_id: string;
+  order_id?: string;
+  refund_amount?: number;
+  payout_status: string;
+  payout_reference?: string;
+  payout_preference?: string;
+  paid_at?: string;
+}
+
+export async function fetchCustomerPayoutStatus(
+  ticketId: string
+): Promise<CustomerPayoutStatus | null> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/api/chat/payout-status/${encodeURIComponent(ticketId)}`
+    );
+    if (!res.ok) return null;
+    return res.json();
+  } catch {
+    return null;
+  }
 }
 
 export async function uploadCustomerEvidence(file: File): Promise<EvidenceItem> {

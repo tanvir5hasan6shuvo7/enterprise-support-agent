@@ -29,6 +29,7 @@ from app.services.supervisors import (
     get_demo_supervisor,
     get_supervisor_by_id,
     get_ticket_by_id,
+    get_ticket_counts,
     list_supervisor_audit_logs,
     list_tickets,
     mark_ticket_paid_atomic,
@@ -285,6 +286,23 @@ async def submit_cod_payout(req: CodPayoutRequest) -> dict[str, Any]:
     return {"ticket": ticket, "payout_preference": ticket["payout_preference"]}
 
 
+@router.get("/chat/payout-status/{ticket_id}", tags=["Customer Media"])
+async def get_customer_payout_status(ticket_id: str) -> dict[str, Any]:
+    """Read-only payout status check so the customer chat notifies live once Finance dispatches payout."""
+    ticket = get_ticket_by_id(ticket_id.strip())
+    if ticket is None:
+        return {"ticket_id": ticket_id, "payout_status": "UNKNOWN"}
+    return {
+        "ticket_id": ticket["id"],
+        "order_id": ticket["order_id"],
+        "refund_amount": ticket["refund_amount"],
+        "payout_status": ticket.get("payout_status") or "AWAITING_PAYOUT",
+        "payout_reference": ticket.get("payout_reference") or "",
+        "payout_preference": ticket.get("payout_preference") or "",
+        "paid_at": ticket.get("paid_at") or "",
+    }
+
+
 @router.get("/supervisor/tickets", tags=["Supervisor Console"])
 async def get_supervisor_tickets(
     status: str | None = Query(default=None),
@@ -295,6 +313,7 @@ async def get_supervisor_tickets(
     return {
         "supervisor": supervisor,
         "count": len(tickets),
+        "counts": get_ticket_counts(),
         "tickets": tickets,
     }
 
