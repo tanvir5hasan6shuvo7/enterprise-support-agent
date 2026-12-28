@@ -149,3 +149,79 @@ def test_evidence_upload_validates_mime_and_persists_file(tmp_path, monkeypatch)
     assert body["url"].startswith("/static/uploads/")
     saved_name = body["url"].split("/")[-1]
     assert (tmp_path / "uploads" / saved_name).read_bytes() == png_bytes
+
+
+def test_soft_lock_auto_expires_after_15_minutes(tmp_path, monkeypatch):
+    import sqlite3
+
+    client = _make_client(tmp_path, monkeypatch)
+
+    sarah_token = client.post("/api/auth/demo-login", json={"supervisor_id": "SUP-01"}).json()["access_token"]
+    marcus_token = client.post("/api/auth/demo-login", json={"supervisor_id": "SUP-02"}).json()["access_token"]
+
+    ticket = create_approval_ticket(
+        thread_id="demo-lock-expiry-test",
+        order_id="ORD-9955",
+        customer_id="CUST-777",
+        customer_name="Expiry Test Buyer",
+        refund_amount=185.0,
+        reason="Broken grinder",
+        ai_summary="COD refund",
+    )
+    tid = ticket["id"]
+
+    # 1. Sarah claims the ticket -> fresh lock blocks Marcus (409)
+    assert client.post(
+        f"/api/supervisor/tickets/{tid}/claim",
+        headers={"Authorization": f"Bearer {sarah_token}"},
+    ).status_code == 200
+    assert client.post(
+        f"/api/supervisor/tickets/{tid}/claim",
+        headers={"Authorization": f"Bearer {marcus_token}"},
+    ).status_code == 409
+
+    # 2. Simulate Sarah closing her laptop for 16 minutes (past 15-min TTL)
+    db_path = tmp_path / "supervisor_console.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "UPDATE approval_tickets SET locked_at = datetime('now', '-16 minutes') WHERE id = ?",
+        (tid,),
+    )
+    conn.commit()
+    conn.close()
+
+    # 3. Listing tickets auto-releases the stale lock and logs exactly 1 TICKET_LOCK_EXPIRED event
+    r_list = client.get(
+        "/api/supervisor/tickets?status=PENDING",
+        headers={"Authorization": f"Bearer {marcus_token}"},
+    )
+    assert r_list.status_code == 200
+    found = next(t for t in r_list.json()["tickets"] if t["id"] == tid)
+    assert found["locked_by"] is None
+
+    # Repeat poll must NOT create duplicate TICKET_LOCK_EXPIRED audit entries
+    client.get(
+        "/api/supervisor/tickets?status=PENDING",
+        headers={"Authorization": f"Bearer {marcus_token}"},
+    )
+    r_logs = client.get(
+        "/api/supervisor/audit-logs",
+        headers={"Authorization": f"Bearer {marcus_token}"},
+    )
+    expired_events = [
+        e for e in r_logs.json()["logs"]
+        if e["ticket_id"] == tid and e["action"] == "TICKET_LOCK_EXPIRED"
+    ]
+    assert len(expired_events) == 1
+
+    # 4. Marcus can now claim the ticket cleanly, and Sarah is blocked (409)
+    r_marcus_claim = client.post(
+        f"/api/supervisor/tickets/{tid}/claim",
+        headers={"Authorization": f"Bearer {marcus_token}"},
+    )
+    assert r_marcus_claim.status_code == 200
+    assert r_marcus_claim.json()["ticket"]["locked_by"] == "SUP-02"
+    assert client.post(
+        f"/api/supervisor/tickets/{tid}/claim",
+        headers={"Authorization": f"Bearer {sarah_token}"},
+    ).status_code == 409

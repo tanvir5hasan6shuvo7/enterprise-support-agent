@@ -549,8 +549,70 @@ def create_approval_ticket(
     return ticket
 
 
+SOFT_LOCK_TTL_MINUTES = 15
+
+
+def _release_expired_locks(conn: sqlite3.Connection) -> int:
+    """Atomically release any PENDING soft-locks older than SOFT_LOCK_TTL_MINUTES.
+
+    Only records a TICKET_LOCK_EXPIRED audit event when rowcount == 1 so concurrent
+    3-second dashboard polls never emit duplicate audit entries.
+    """
+    ttl_expr = f"-{SOFT_LOCK_TTL_MINUTES} minutes"
+    stale_rows = conn.execute(
+        """
+        SELECT t.id, t.locked_by, s.full_name AS locked_by_name
+        FROM approval_tickets t
+        LEFT JOIN supervisors s ON s.id = t.locked_by
+        WHERE t.status = 'PENDING'
+          AND t.locked_by IS NOT NULL
+          AND t.locked_at IS NOT NULL
+          AND t.locked_at <= datetime('now', ?)
+        """,
+        (ttl_expr,),
+    ).fetchall()
+    if not stale_rows:
+        return 0
+
+    released = 0
+    for r in stale_rows:
+        cur = conn.execute(
+            """
+            UPDATE approval_tickets
+            SET locked_by = NULL, locked_at = NULL
+            WHERE id = ?
+              AND status = 'PENDING'
+              AND locked_by = ?
+              AND locked_at <= datetime('now', ?)
+            """,
+            (r["id"], r["locked_by"], ttl_expr),
+        )
+        if cur.rowcount == 1:
+            released += 1
+            conn.execute(
+                """
+                INSERT INTO audit_logs (ticket_id, actor_id, actor_name, action, metadata)
+                VALUES (?, 'SYSTEM', 'Auto Lock Expiry', 'TICKET_LOCK_EXPIRED', ?)
+                """,
+                (
+                    r["id"],
+                    json.dumps(
+                        {
+                            "previous_locked_by": r["locked_by"],
+                            "previous_locked_by_name": r["locked_by_name"],
+                            "ttl_minutes": SOFT_LOCK_TTL_MINUTES,
+                        }
+                    ),
+                ),
+            )
+    if released:
+        conn.commit()
+    return released
+
+
 def get_ticket_by_id(ticket_id: str) -> dict[str, Any] | None:
     with _connect() as conn:
+        _release_expired_locks(conn)
         row = conn.execute(
             """
             SELECT t.*,
@@ -617,13 +679,16 @@ def list_tickets(
     )
 
     with _connect() as conn:
+        _release_expired_locks(conn)
         rows = conn.execute(query, tuple(params)).fetchall()
     return [_row_to_ticket(r) for r in rows]
 
 
 def claim_ticket(ticket_id: str, supervisor: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
     """Atomically soft-lock a PENDING ticket so another supervisor cannot steal the review lock."""
+    ttl_expr = f"-{SOFT_LOCK_TTL_MINUTES} minutes"
     with _connect() as conn:
+        _release_expired_locks(conn)
         row = conn.execute(
             "SELECT status, locked_by FROM approval_tickets WHERE id = ?",
             (ticket_id,),
@@ -637,9 +702,11 @@ def claim_ticket(ticket_id: str, supervisor: dict[str, Any]) -> tuple[dict[str, 
             """
             UPDATE approval_tickets
             SET locked_by = ?, locked_at = CURRENT_TIMESTAMP
-            WHERE id = ? AND status = 'PENDING' AND (locked_by IS NULL OR locked_by = ?)
+            WHERE id = ?
+              AND status = 'PENDING'
+              AND (locked_by IS NULL OR locked_by = ? OR locked_at <= datetime('now', ?))
             """,
-            (supervisor["id"], ticket_id, supervisor["id"]),
+            (supervisor["id"], ticket_id, supervisor["id"], ttl_expr),
         )
         if cur.rowcount == 0:
             conn.rollback()
