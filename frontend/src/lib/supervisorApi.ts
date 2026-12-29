@@ -23,6 +23,23 @@ export interface EvidenceItem {
   label?: string;
 }
 
+export interface OrderSnapshotPreCheck {
+  label: string;
+  status: "pass" | "warn" | "fail" | string;
+}
+
+export interface OrderSnapshot {
+  product_title: string;
+  product_variant: string;
+  product_image_url: string;
+  delivered_at: string;
+  return_policy_tag: string;
+  customer_ltv: number;
+  past_refunds_60d: number;
+  customer_tier: "VIP" | "HIGH_RISK" | string;
+  pre_checks: OrderSnapshotPreCheck[];
+}
+
 export interface ApprovalTicket {
   id: string;
   thread_id: string;
@@ -37,11 +54,23 @@ export interface ApprovalTicket {
   payment_method?: "CARD" | "COD" | "B2B_BANK" | string;
   delivery_status?: "DELIVERED" | "IN_TRANSIT" | string;
   payout_preference?: string;
-  payout_status?: "PENDING" | "AUTO_REFUNDED" | "AWAITING_PAYOUT" | "PAID" | "NOT_APPLICABLE" | string;
+  payout_status?:
+    | "PENDING"
+    | "AUTO_REFUNDED"
+    | "AWAITING_PAYOUT"
+    | "STORE_CREDIT_ISSUED"
+    | "PAID"
+    | "NOT_APPLICABLE"
+    | string;
   payout_reference?: string;
   paid_by_name?: string | null;
   paid_at?: string | null;
-  status: "PENDING" | "APPROVED" | "REJECTED" | string;
+  resolution_type?: "FULL_REFUND" | "PARTIAL_REFUND" | "STORE_CREDIT_BONUS" | string;
+  resolution_amount?: number;
+  reject_reason?: string;
+  info_request_message?: string;
+  order_snapshot?: OrderSnapshot;
+  status: "PENDING" | "AWAITING_CUSTOMER" | "APPROVED" | "REJECTED" | string;
   locked_by: string | null;
   locked_by_name: string | null;
   locked_at: string | null;
@@ -229,6 +258,7 @@ export async function fetchCurrentSupervisor(): Promise<{
 
 export interface TicketCounts {
   PENDING: number;
+  AWAITING_CUSTOMER: number;
   APPROVED: number;
   REJECTED: number;
   ALL: number;
@@ -329,6 +359,9 @@ export async function decideSupervisorTicket(params: {
   approved: boolean;
   note: string;
   confirmPassword?: string;
+  resolutionType?: "FULL_REFUND" | "PARTIAL_REFUND" | "STORE_CREDIT_BONUS";
+  resolutionAmount?: number;
+  rejectReason?: string;
 }): Promise<{ ok: true; ticket: ApprovalTicket } | { ok: false; status: number; detail: string }> {
   const token = getSupervisorJwt();
   const res = await fetch(
@@ -343,6 +376,9 @@ export async function decideSupervisorTicket(params: {
         approved: params.approved,
         note: params.note,
         confirm_password: params.confirmPassword || "",
+        resolution_type: params.resolutionType || "FULL_REFUND",
+        resolution_amount: params.resolutionAmount,
+        reject_reason: params.rejectReason || "",
       }),
     }
   );
@@ -351,6 +387,49 @@ export async function decideSupervisorTicket(params: {
   }
   const data = await res.json();
   return { ok: true, ticket: data.ticket };
+}
+
+export async function requestMoreInfoTicket(params: {
+  ticketId: string;
+  message: string;
+}): Promise<{ ok: true; ticket: ApprovalTicket } | { ok: false; status: number; detail: string }> {
+  const token = getSupervisorJwt();
+  const res = await fetch(
+    `${API_BASE_URL}/api/supervisor/tickets/${encodeURIComponent(params.ticketId)}/request-info`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ message: params.message }),
+    }
+  );
+  if (!res.ok) {
+    return { ok: false, status: res.status, detail: await parseError(res) };
+  }
+  const data = await res.json();
+  return { ok: true, ticket: data.ticket };
+}
+
+export async function submitCustomerInfoReply(params: {
+  ticketId: string;
+  message: string;
+  evidenceUrls?: EvidenceItem[];
+}): Promise<{ ticket: ApprovalTicket }> {
+  const res = await fetch(`${API_BASE_URL}/api/chat/customer-reply-info`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ticket_id: params.ticketId,
+      message: params.message,
+      evidence_urls: params.evidenceUrls || [],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res));
+  }
+  return res.json();
 }
 
 export async function fetchSupervisorAuditLogs(

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#18181b"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3f3f46"/>
+      <stop offset="50%" stop-color="#27272a"/>
+      <stop offset="100%" stop-color="#18181b"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="240" rx="20" fill="url(#bg)"/>
+  <rect x="82" y="34" width="76" height="44" rx="10" fill="#52525b" opacity="0.45" stroke="#a1a1aa" stroke-width="2"/>
+  <rect x="74" y="28" width="92" height="10" rx="5" fill="#10b981"/>
+  <rect x="76" y="78" width="88" height="108" rx="14" fill="url(#body)" stroke="#52525b" stroke-width="2"/>
+  <circle cx="120" cy="118" r="18" fill="#09090b" stroke="#10b981" stroke-width="3"/>
+  <circle cx="120" cy="118" r="6" fill="#34d399"/>
+  <rect x="96" y="150" width="48" height="26" rx="4" fill="#09090b" stroke="#3f3f46" stroke-width="1.5"/>
+  <rect x="64" y="186" width="112" height="14" rx="7" fill="#27272a" stroke="#52525b" stroke-width="1.5"/>
+  <text x="120" y="222" text-anchor="middle" fill="#a1a1aa" font-family="system-ui, sans-serif" font-size="11" font-weight="600">OFFICIAL SHOPIFY SKU · GRINDER</text>
+</svg>

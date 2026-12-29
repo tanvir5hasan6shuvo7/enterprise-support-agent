@@ -11,7 +11,9 @@ import {
   Clock,
   ExternalLink,
   Film,
+  Gift,
   Loader2,
+  MessageSquareMore,
   Package,
   Paperclip,
   Send,
@@ -21,6 +23,7 @@ import {
   Sparkles,
   User,
   X,
+  XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,6 +47,7 @@ import {
   fetchCustomerPayoutStatus,
   resolveMediaUrl,
   submitCodPayoutPreference,
+  submitCustomerInfoReply,
   uploadCustomerEvidence,
   type EvidenceItem,
 } from "@/lib/supervisorApi";
@@ -149,6 +153,19 @@ const SAMPLE_PROOFS: EvidenceItem[] = [
 
 const STORE_CHAT_STORAGE_KEY = "esa_storefront_chat_v1";
 
+interface CustomerStatusCard {
+  kind: "approved" | "rejected" | "awaiting_customer";
+  ticketId: string;
+  threadId?: string;
+  orderId?: string;
+  resolutionType?: string;
+  resolutionAmount?: number;
+  rejectReason?: string;
+  supervisorNote?: string;
+  handledByName?: string;
+  infoRequestMessage?: string;
+}
+
 interface PersistedStoreChat {
   threadId: string;
   messages: ChatMessage[];
@@ -156,6 +173,7 @@ interface PersistedStoreChat {
   pendingTicketId: string | null;
   codPayoutPrompt?: { ticketId: string; amount: number } | null;
   awaitingPayoutTicketId?: string | null;
+  statusCard?: CustomerStatusCard | null;
 }
 
 const DEFAULT_WELCOME_MESSAGE: ChatMessage = {
@@ -192,6 +210,7 @@ function loadPersistedStoreChat(): PersistedStoreChat | null {
         typeof parsed.awaitingPayoutTicketId === "string"
           ? parsed.awaitingPayoutTicketId
           : null,
+      statusCard: parsed.statusCard ?? null,
     };
   } catch {
     return null;
@@ -207,6 +226,7 @@ function savePersistedStoreChat(state: PersistedStoreChat): void {
       pendingTicketId: state.pendingTicketId,
       codPayoutPrompt: state.codPayoutPrompt ?? null,
       awaitingPayoutTicketId: state.awaitingPayoutTicketId ?? null,
+      statusCard: state.statusCard ?? null,
       messages: state.messages.map((m) => ({
         ...m,
         streaming: false,
@@ -272,6 +292,14 @@ export function StorefrontClient() {
   const [awaitingPayoutTicketId, setAwaitingPayoutTicketId] = useState<
     string | null
   >(null);
+  const [statusCard, setStatusCard] = useState<CustomerStatusCard | null>(null);
+  const [infoReplyText, setInfoReplyText] = useState("");
+  const [infoReplyProof, setInfoReplyProof] = useState<EvidenceItem | null>(
+    null
+  );
+  const [infoReplyUploading, setInfoReplyUploading] = useState(false);
+  const [infoReplySubmitting, setInfoReplySubmitting] = useState(false);
+  const replyFileInputRef = useRef<HTMLInputElement | null>(null);
   const [codMethod, setCodMethod] = useState<
     "" | "STORE_CREDIT" | "BANK_TRANSFER" | "STRIPE_PAYOUT" | "PAYPAL"
   >("");
@@ -317,6 +345,9 @@ export function StorefrontClient() {
         if (saved.awaitingPayoutTicketId) {
           setAwaitingPayoutTicketId(saved.awaitingPayoutTicketId);
         }
+        if (saved.statusCard) {
+          setStatusCard(saved.statusCard);
+        }
       }
       setHydratedChat(true);
     }, 0);
@@ -350,6 +381,7 @@ export function StorefrontClient() {
       pendingTicketId,
       codPayoutPrompt,
       awaitingPayoutTicketId,
+      statusCard,
     });
   }, [
     hydratedChat,
@@ -359,6 +391,7 @@ export function StorefrontClient() {
     pendingTicketId,
     codPayoutPrompt,
     awaitingPayoutTicketId,
+    statusCard,
   ]);
 
   useEffect(() => {
@@ -379,14 +412,100 @@ export function StorefrontClient() {
         setThreadId(createThreadId());
         return;
       }
+      if (status.status === "awaiting_customer" && status.ticket_id) {
+        setStatusCard({
+          kind: "awaiting_customer",
+          ticketId: status.ticket_id,
+          orderId: status.order_id || undefined,
+          infoRequestMessage:
+            status.info_request_message ||
+            "Please share clearer photo proof so our team can complete your review.",
+        });
+        return;
+      }
+      if (status.status === "pending_approval") {
+        setStatusCard((prev) =>
+          prev?.kind === "awaiting_customer" ? null : prev
+        );
+        return;
+      }
       if (
         (status.status === "completed" || status.status === "rejected") &&
-        status.response
+        (status.response || status.reject_reason || status.resolution_type)
       ) {
         setPendingInterrupt(null);
         setPendingTicketId(null);
-        // Rotate threadId so the next refund/GDPR request gets a clean LangGraph checkpoint
+        // Rotate threadId so a brand-new refund/GDPR request gets a clean LangGraph checkpoint
         setThreadId(createThreadId());
+        if (status.status === "rejected") {
+          setStatusCard(null);
+          const orderRef = status.order_id || status.ticket_id || "your order";
+          const declReason =
+            status.reject_reason ||
+            status.supervisor_note ||
+            "Your request did not meet our return eligibility requirements.";
+          const reviewer = status.handled_by_name
+            ? ` (Reviewed by **${status.handled_by_name}**)`
+            : "";
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `sup-rej-${Date.now()}`,
+              role: "assistant",
+              content: `**Refund Request Declined** for **${orderRef}**${reviewer}.\n\n- **Reason:** ${declReason}\n- **Next Step:** If you have any questions about this policy decision, feel free to ask here.`,
+              timestamp: new Date().toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+            },
+          ]);
+        } else {
+          setStatusCard(null);
+          const amt = Number(
+            status.resolution_amount || status.refund_amount || 0
+          );
+          const amtFmt = `$${amt.toLocaleString(undefined, {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`;
+          const approver = status.handled_by_name
+            ? ` by **${status.handled_by_name}**`
+            : "";
+          const noteLine = status.supervisor_note
+            ? `\n\n- **Supervisor Note:** ${status.supervisor_note}`
+            : "";
+          const orderRef = status.order_id || status.ticket_id || "your order";
+          let replyText =
+            status.response ||
+            `Your request for **${orderRef}** has been approved${approver}.`;
+          if (status.resolution_type === "STORE_CREDIT_BONUS") {
+            replyText = `**Store Credit (+10% Bonus) Issued — ${amtFmt}** for **${orderRef}**!\n\nApproved${approver}. Your instant store credit has been applied directly to your Artisan Brew Co. account — no bank or payout details needed.${noteLine}`;
+          } else if (status.resolution_type === "PARTIAL_REFUND") {
+            replyText = `**Partial Refund Approved — ${amtFmt}** for **${orderRef}** (Approved${approver}).${
+              status.cod_payout_ticket_id
+                ? " Please select your preferred payout rail below to receive your funds."
+                : " Your partial refund is being processed back to your original payment method."
+            }${noteLine}`;
+          } else if (amt > 0) {
+            replyText = `**Full Refund Approved — ${amtFmt}** for **${orderRef}** (Approved${approver}).${
+              status.cod_payout_ticket_id
+                ? " Please select your preferred payout rail below to receive your funds."
+                : " Your refund is being processed automatically to your original payment method."
+            }${noteLine}`;
+          }
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `sup-app-${Date.now()}`,
+              role: "assistant",
+              content: replyText,
+              timestamp: new Date().toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+            },
+          ]);
+        }
         if (status.status === "completed" && status.cod_payout_ticket_id) {
           setCodPayoutPrompt({
             ticketId: status.cod_payout_ticket_id,
@@ -395,22 +514,6 @@ export function StorefrontClient() {
           setCodMethod("");
           setCodAccountDetail("");
         }
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `sup-res-${Date.now()}`,
-            role: "assistant",
-            content:
-              status.response ||
-              (status.status === "rejected"
-                ? "Your request was reviewed and rejected by a supervisor."
-                : "Your request has been reviewed by a supervisor."),
-            timestamp: new Date().toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            }),
-          },
-        ]);
         // Refresh fresh unrefunded order IDs immediately after a decision completes
         void refreshFreshOrders();
       }
@@ -424,7 +527,7 @@ export function StorefrontClient() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [pendingInterrupt, threadId, refreshFreshOrders]);
+  }, [pendingInterrupt, pendingTicketId, threadId, refreshFreshOrders]);
 
   // Live 3-second polling after customer submits payout rail so they get notified the instant Finance clicks Send Payout
   useEffect(() => {
@@ -475,6 +578,74 @@ export function StorefrontClient() {
       window.clearInterval(timer);
     };
   }, [awaitingPayoutTicketId]);
+
+  async function handleReplyFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setInfoReplyUploading(true);
+    try {
+      const uploaded = await uploadCustomerEvidence(file);
+      setInfoReplyProof(uploaded);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not upload proof file."
+      );
+    } finally {
+      setInfoReplyUploading(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleSubmitInfoReply(e: React.FormEvent) {
+    e.preventDefault();
+    if (!statusCard || statusCard.kind !== "awaiting_customer") {
+      return;
+    }
+    setError(null);
+    setInfoReplySubmitting(true);
+    try {
+      await submitCustomerInfoReply({
+        ticketId: statusCard.ticketId,
+        message:
+          infoReplyText.trim() ||
+          "Uploaded clearer proof photo for supervisor review.",
+        evidenceUrls: infoReplyProof ? [infoReplyProof] : [],
+      });
+      setStatusCard(null);
+      setInfoReplyText("");
+      setInfoReplyProof(null);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `info-reply-${Date.now()}`,
+          role: "user",
+          content: `Follow-up submitted for ${statusCard.ticketId}: ${
+            infoReplyText.trim() || "Attached clearer proof photo/video."
+          }`,
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        },
+        {
+          id: `info-ack-${Date.now() + 1}`,
+          role: "assistant",
+          content: `Thanks! Your new proof has been sent directly to the **Supervisor Console (AWAITING INFO tab)** under **${statusCard.ticketId}** (bypassing the LLM). You will receive the final decision here automatically.`,
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        },
+      ]);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to submit follow-up info."
+      );
+    } finally {
+      setInfoReplySubmitting(false);
+    }
+  }
 
   async function handleCodPayoutSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -981,7 +1152,208 @@ export function StorefrontClient() {
                   </div>
                 )}
 
-                {pendingInterrupt && (
+                <input
+                  ref={replyFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm"
+                  onChange={handleReplyFileUpload}
+                  className="hidden"
+                />
+
+                {statusCard && statusCard.kind === "awaiting_customer" && (
+                  <form
+                    onSubmit={handleSubmitInfoReply}
+                    className="space-y-2.5 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-semibold text-amber-200">
+                        <MessageSquareMore className="h-4 w-4 text-amber-300" />
+                        Action Required · {statusCard.ticketId}
+                        {statusCard.orderId ? ` (${statusCard.orderId})` : ""}
+                      </div>
+                      <Badge
+                        variant="outline"
+                        className="border-amber-500/45 bg-amber-500/15 text-[10px] text-amber-200"
+                      >
+                        AWAITING YOUR INFO
+                      </Badge>
+                    </div>
+                    <p className="rounded-lg border border-amber-500/25 bg-zinc-950/70 p-2.5 text-amber-100">
+                      &ldquo;{statusCard.infoRequestMessage}&rdquo;
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={infoReplyUploading}
+                        onClick={() => replyFileInputRef.current?.click()}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-amber-400"
+                      >
+                        <Paperclip className="h-3.5 w-3.5 text-amber-300" />
+                        {infoReplyUploading
+                          ? "Uploading..."
+                          : "Upload Photo / Video"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInfoReplyProof(SAMPLE_PROOFS[0])}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                          infoReplyProof
+                            ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                            : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-amber-400"
+                        }`}
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        {infoReplyProof
+                          ? `✓ ${infoReplyProof.label || "Proof Attached"}`
+                          : "Attach Sample Proof"}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Input
+                        value={infoReplyText}
+                        onChange={(e) => setInfoReplyText(e.target.value)}
+                        placeholder="Add a brief note for the supervisor..."
+                        className="h-8 flex-1 border-zinc-700 bg-zinc-950 text-xs text-zinc-100"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={infoReplySubmitting || infoReplyUploading}
+                        className="h-8 bg-amber-500 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                      >
+                        {infoReplySubmitting
+                          ? "Sending..."
+                          : "Send to Supervisor"}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                {statusCard && statusCard.kind === "rejected" && (
+                  <form
+                    onSubmit={handleSubmitInfoReply}
+                    className="space-y-2.5 rounded-xl border border-red-500/45 bg-red-500/10 p-3.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-semibold text-red-200">
+                        <XCircle className="h-4 w-4 text-red-400" />
+                        Refund Request Declined
+                        {statusCard.orderId ? ` · ${statusCard.orderId}` : ""}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setStatusCard(null)}
+                        className="cursor-pointer rounded p-0.5 text-red-300/70 hover:bg-red-500/20 hover:text-red-200"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="rounded-lg border border-red-500/25 bg-zinc-950/75 p-2.5 text-red-100">
+                      <span className="font-semibold text-red-300">
+                        Reason:
+                      </span>{" "}
+                      {statusCard.rejectReason}
+                    </div>
+                    <p className="text-[11px] text-zinc-300">
+                      Need a re-review? Upload clearer photo/video proof below — it goes directly to the Supervisor Console (bypasses the AI chat).
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={infoReplyUploading}
+                        onClick={() => replyFileInputRef.current?.click()}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-red-400"
+                      >
+                        <Paperclip className="h-3.5 w-3.5 text-red-300" />
+                        {infoReplyUploading
+                          ? "Uploading..."
+                          : "Upload Clearer Photo / Video"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInfoReplyProof(SAMPLE_PROOFS[0])}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                          infoReplyProof
+                            ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                            : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-red-400"
+                        }`}
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        {infoReplyProof
+                          ? `✓ ${infoReplyProof.label || "Proof Attached"}`
+                          : "Attach Sample Proof"}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Input
+                        value={infoReplyText}
+                        onChange={(e) => setInfoReplyText(e.target.value)}
+                        placeholder="Optional note for supervisor re-review..."
+                        className="h-8 flex-1 border-zinc-700 bg-zinc-950 text-xs text-zinc-100"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={infoReplySubmitting || infoReplyUploading}
+                        className="h-8 bg-red-600 text-xs font-semibold text-white hover:bg-red-500"
+                      >
+                        {infoReplySubmitting
+                          ? "Resubmitting..."
+                          : "Resubmit for Re-Review"}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                {statusCard && statusCard.kind === "approved" && (
+                  <div className="space-y-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/10 p-3.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-semibold text-emerald-200">
+                        {statusCard.resolutionType === "STORE_CREDIT_BONUS" ? (
+                          <Gift className="h-4 w-4 text-amber-300" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        )}
+                        {statusCard.resolutionType === "STORE_CREDIT_BONUS"
+                          ? `Store Credit (+10% Bonus) Issued · $${Number(
+                              statusCard.resolutionAmount || 0
+                            ).toFixed(2)}`
+                          : statusCard.resolutionType === "PARTIAL_REFUND"
+                          ? `Partial Refund Approved · $${Number(
+                              statusCard.resolutionAmount || 0
+                            ).toFixed(2)}`
+                          : `Refund Approved${
+                              statusCard.resolutionAmount
+                                ? ` · $${Number(
+                                    statusCard.resolutionAmount
+                                  ).toFixed(2)}`
+                                : ""
+                            }`}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setStatusCard(null)}
+                        className="cursor-pointer rounded p-0.5 text-emerald-300/70 hover:bg-emerald-500/20 hover:text-emerald-200"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {statusCard.supervisorNote && (
+                      <p className="text-[11px] text-emerald-100/90">
+                        Supervisor Note: &ldquo;{statusCard.supervisorNote}&rdquo;
+                      </p>
+                    )}
+                    {statusCard.handledByName && (
+                      <p className="text-[10px] text-emerald-300/80">
+                        Approved by {statusCard.handledByName}
+                        {statusCard.orderId ? ` · ${statusCard.orderId}` : ""}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {pendingInterrupt &&
+                  statusCard?.kind !== "awaiting_customer" && (
                   <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 font-semibold text-amber-200">

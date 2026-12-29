@@ -16,7 +16,7 @@ export interface InterruptPayload {
 
 export interface ChatApiResponse {
   thread_id: string;
-  status: "completed" | "pending_approval" | "rejected" | string;
+  status: "completed" | "pending_approval" | "awaiting_customer" | "rejected" | string;
   response: string | null;
   citations: string[];
   retrieved_sources: RetrievedSource[];
@@ -25,6 +25,15 @@ export interface ChatApiResponse {
   api_calls_used?: number;
   cached?: boolean;
   request_id?: string;
+  ticket_id?: string | null;
+  order_id?: string | null;
+  refund_amount?: number | null;
+  resolution_type?: string;
+  resolution_amount?: number;
+  reject_reason?: string;
+  supervisor_note?: string;
+  handled_by_name?: string | null;
+  info_request_message?: string;
   cod_payout_ticket_id?: string | null;
   cod_payout_amount?: number | null;
 }

@@ -161,13 +161,118 @@ def _public_supervisor(row: Any) -> dict[str, Any]:
     }
 
 
+def _build_order_snapshot(
+    *,
+    order_id: str,
+    refund_amount: float,
+    reason: str,
+    payment_method: str = "CARD",
+    delivery_status: str = "DELIVERED",
+    ai_risk_score: str = "MEDIUM",
+) -> dict[str, Any]:
+    """Deterministically hydrate a rich Shopify Admin API Order & Policy Snapshot."""
+    low_reason = (reason or "").lower()
+    low_order = (order_id or "").upper()
+    pm = (payment_method or "CARD").upper()
+    ds = (delivery_status or "DELIVERED").upper()
+    risk = (ai_risk_score or "MEDIUM").upper()
+
+    if "gdpr" in low_order or "delete" in low_reason or "erasure" in low_reason:
+        product_title = "GDPR Personal Data Erasure Request"
+        product_variant = "Account & PII Compliance · Art. 17"
+        product_image_url = "/samples/product-kettle.svg"
+        delivered_at = "Account Active · Verified Identity"
+        return_policy_tag = "Compliance Review Required"
+    elif refund_amount >= 800 or "boiler" in low_reason or "commercial" in low_reason or "machine" in low_reason:
+        product_title = "Dual-Boiler Commercial Espresso Machine"
+        product_variant = "Brushed Steel · 220V Pro Edition"
+        product_image_url = "/samples/product-espresso.svg"
+        delivered_at = "Delivered: Dec 21 · 8 days ago"
+        return_policy_tag = "Returnable (High-Value)"
+    elif "jacket" in low_reason or "leather" in low_reason:
+        product_title = "Artisan Leather Barista Apron & Kit"
+        product_variant = "Size: L · Espresso Black"
+        product_image_url = "/samples/product-grinder.svg"
+        delivered_at = "Delivered: Dec 18 · 11 days ago"
+        return_policy_tag = "Returnable"
+    elif "kettle" in low_reason or refund_amount <= 110:
+        product_title = "Precision Gooseneck Pour-Over Kettle"
+        product_variant = "0.9L · Matte Onyx"
+        product_image_url = "/samples/product-kettle.svg"
+        delivered_at = "Delivered: Dec 24 · 5 days ago"
+        return_policy_tag = "Returnable"
+    else:
+        product_title = "Ceramic Burr Espresso Grinder"
+        product_variant = "64mm Flat Burr · Matte Black"
+        product_image_url = "/samples/product-grinder.svg"
+        delivered_at = "Delivered: Dec 20 · 9 days ago"
+        return_policy_tag = "Returnable"
+
+    if risk == "HIGH" and refund_amount >= 1000:
+        customer_tier = "VIP"
+        customer_ltv = 4680.0
+        past_refunds_60d = 0
+        pre_checks = [
+            {"label": "Within 30d Window", "status": "pass"},
+            {"label": "High-Value Tier ($500+)", "status": "warn"},
+            {"label": "Verified Delivery", "status": "pass"},
+        ]
+    elif risk == "HIGH":
+        customer_tier = "HIGH_RISK"
+        customer_ltv = 420.0
+        past_refunds_60d = 3
+        pre_checks = [
+            {"label": "Within 30d Window", "status": "pass"},
+            {"label": "Fraud Flag · 3 Refunds in 60d", "status": "fail"},
+        ]
+    else:
+        customer_tier = "VIP"
+        customer_ltv = 1850.0
+        past_refunds_60d = 0
+        pre_checks = [
+            {"label": "Within 30d Window", "status": "pass"},
+            {"label": "Verified Delivery", "status": "pass" if ds == "DELIVERED" else "fail"},
+            {"label": f"Rail: {pm}", "status": "pass"},
+        ]
+
+    return {
+        "product_title": product_title,
+        "product_variant": product_variant,
+        "product_image_url": product_image_url,
+        "delivered_at": delivered_at,
+        "return_policy_tag": return_policy_tag,
+        "customer_ltv": customer_ltv,
+        "past_refunds_60d": past_refunds_60d,
+        "customer_tier": customer_tier,
+        "pre_checks": pre_checks,
+    }
+
+
 def _row_to_ticket(row: Any) -> dict[str, Any]:
+    keys = row.keys()
     try:
         evidence = json.loads(row["evidence_urls"] or "[]")
         if not isinstance(evidence, list):
             evidence = []
     except Exception:
         evidence = []
+    snapshot: dict[str, Any] = {}
+    if "order_snapshot" in keys and row["order_snapshot"]:
+        try:
+            parsed_snap = json.loads(row["order_snapshot"])
+            if isinstance(parsed_snap, dict) and parsed_snap.get("product_title"):
+                snapshot = parsed_snap
+        except Exception:
+            snapshot = {}
+    if not snapshot:
+        snapshot = _build_order_snapshot(
+            order_id=str(row["order_id"] or ""),
+            refund_amount=float(row["refund_amount"] or 0.0),
+            reason=str(row["reason"] or ""),
+            payment_method=str(row["payment_method"] or "CARD"),
+            delivery_status=str(row["delivery_status"] or "DELIVERED"),
+            ai_risk_score=str(row["ai_risk_score"] or "MEDIUM"),
+        )
     return {
         "id": row["id"],
         "thread_id": row["thread_id"],
@@ -184,8 +289,13 @@ def _row_to_ticket(row: Any) -> dict[str, Any]:
         "payout_preference": row["payout_preference"] or "",
         "payout_status": row["payout_status"] or "PENDING",
         "payout_reference": row["payout_reference"] or "",
-        "paid_by_name": row["paid_by_name"] if "paid_by_name" in row.keys() else None,
+        "paid_by_name": row["paid_by_name"] if "paid_by_name" in keys else None,
         "paid_at": row["paid_at"],
+        "resolution_type": row["resolution_type"] if "resolution_type" in keys and row["resolution_type"] else "",
+        "resolution_amount": float(row["resolution_amount"] or 0.0) if "resolution_amount" in keys else 0.0,
+        "reject_reason": row["reject_reason"] if "reject_reason" in keys and row["reject_reason"] else "",
+        "info_request_message": row["info_request_message"] if "info_request_message" in keys and row["info_request_message"] else "",
+        "order_snapshot": snapshot,
         "status": row["status"],
         "locked_by": row["locked_by"],
         "locked_by_name": row["locked_by_name"],
@@ -235,6 +345,11 @@ def init_supervisor_db() -> None:
                 payout_reference TEXT DEFAULT '',
                 paid_by TEXT REFERENCES supervisors(id),
                 paid_at DATETIME,
+                resolution_type TEXT DEFAULT '',
+                resolution_amount REAL DEFAULT 0.0,
+                reject_reason TEXT DEFAULT '',
+                info_request_message TEXT DEFAULT '',
+                order_snapshot TEXT DEFAULT '{}',
                 status TEXT DEFAULT 'PENDING',
                 locked_by TEXT REFERENCES supervisors(id),
                 locked_at DATETIME,
@@ -297,6 +412,26 @@ def init_supervisor_db() -> None:
             conn.execute(
                 "ALTER TABLE approval_tickets ADD COLUMN paid_at DATETIME"
             )
+        if "resolution_type" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE approval_tickets ADD COLUMN resolution_type TEXT DEFAULT ''"
+            )
+        if "resolution_amount" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE approval_tickets ADD COLUMN resolution_amount REAL DEFAULT 0.0"
+            )
+        if "reject_reason" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE approval_tickets ADD COLUMN reject_reason TEXT DEFAULT ''"
+            )
+        if "info_request_message" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE approval_tickets ADD COLUMN info_request_message TEXT DEFAULT ''"
+            )
+        if "order_snapshot" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE approval_tickets ADD COLUMN order_snapshot TEXT DEFAULT '{}'"
+            )
 
         # Seed demo supervisors idempotently
         for sup in DEMO_SUPERVISORS:
@@ -320,8 +455,11 @@ def init_supervisor_db() -> None:
                     ),
                 )
 
-        # Seed 2 realistic starter tickets only on an empty table so evaluators immediately see tiered approvals
+        # Seed starter tickets on empty table OR ensure at least 1 PENDING demo ticket exists on startup
         ticket_count = conn.execute("SELECT COUNT(*) AS c FROM approval_tickets").fetchone()["c"]
+        pending_count = conn.execute(
+            "SELECT COUNT(*) AS c FROM approval_tickets WHERE status = 'PENDING'"
+        ).fetchone()["c"]
         if ticket_count == 0:
             starter_tickets = [
                 (
@@ -342,6 +480,18 @@ def init_supervisor_db() -> None:
                                 "label": "Damaged Item Photo (ORD-7741)",
                             }
                         ]
+                    ),
+                    "COD",
+                    "DELIVERED",
+                    json.dumps(
+                        _build_order_snapshot(
+                            order_id="ORD-7741",
+                            refund_amount=185.00,
+                            reason="Ceramic burr espresso grinder arrived with cracked hopper and broken lid.",
+                            payment_method="COD",
+                            delivery_status="DELIVERED",
+                            ai_risk_score="MEDIUM",
+                        )
                     ),
                 ),
                 (
@@ -368,6 +518,18 @@ def init_supervisor_db() -> None:
                             },
                         ]
                     ),
+                    "B2B_BANK",
+                    "DELIVERED",
+                    json.dumps(
+                        _build_order_snapshot(
+                            order_id="ORD-8890",
+                            refund_amount=1240.00,
+                            reason="Commercial dual-boiler espresso machine arrived with pressure gauge failure.",
+                            payment_method="B2B_BANK",
+                            delivery_status="DELIVERED",
+                            ai_risk_score="HIGH",
+                        )
+                    ),
                 ),
             ]
             for row in starter_tickets:
@@ -375,8 +537,9 @@ def init_supervisor_db() -> None:
                     """
                     INSERT INTO approval_tickets (
                         id, thread_id, order_id, customer_id, customer_name,
-                        refund_amount, reason, ai_risk_score, ai_summary, evidence_urls, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+                        refund_amount, reason, ai_risk_score, ai_summary, evidence_urls,
+                        payment_method, delivery_status, order_snapshot, status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
                     """,
                     row,
                 )
@@ -390,6 +553,60 @@ def init_supervisor_db() -> None:
                         json.dumps({"order_id": row[2], "refund_amount": row[5], "risk": row[7]}),
                     ),
                 )
+        elif pending_count == 0:
+            seed_id = f"TKT-{1050 + int(ticket_count)}"
+            while conn.execute("SELECT 1 FROM approval_tickets WHERE id = ?", (seed_id,)).fetchone():
+                seed_id = f"TKT-{secrets.randbelow(9000) + 1000}"
+            snap = _build_order_snapshot(
+                order_id="ORD-7748",
+                refund_amount=185.00,
+                reason="Ceramic burr espresso grinder arrived with cracked hopper.",
+                payment_method="COD",
+                delivery_status="DELIVERED",
+                ai_risk_score="MEDIUM",
+            )
+            conn.execute(
+                """
+                INSERT INTO approval_tickets (
+                    id, thread_id, order_id, customer_id, customer_name,
+                    refund_amount, reason, ai_risk_score, ai_summary, evidence_urls,
+                    payment_method, delivery_status, order_snapshot, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+                """,
+                (
+                    seed_id,
+                    f"demo-seed-{seed_id.lower()}",
+                    "ORD-7748",
+                    "CUST-418",
+                    "Elena Rostova",
+                    185.00,
+                    "Ceramic burr espresso grinder arrived with cracked hopper and broken lid.",
+                    "MEDIUM",
+                    "Order #7748 ($185.00) is within the 30-day return window. VIP customer with 0 past refunds. Photo proof attached for side-by-side comparison.",
+                    json.dumps(
+                        [
+                            {
+                                "type": "image",
+                                "url": "/samples/broken-item-proof.svg",
+                                "label": "Damaged Item Photo (ORD-7748)",
+                            }
+                        ]
+                    ),
+                    "COD",
+                    "DELIVERED",
+                    json.dumps(snap),
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO audit_logs (ticket_id, actor_id, actor_name, action, metadata)
+                VALUES (?, 'AI_AGENT', 'Autonomous Support Agent', 'TICKET_CREATED', ?)
+                """,
+                (
+                    seed_id,
+                    json.dumps({"order_id": "ORD-7748", "refund_amount": 185.00, "risk": "MEDIUM"}),
+                ),
+            )
         conn.commit()
 
 
@@ -502,13 +719,23 @@ def create_approval_ticket(
             ticket_id = f"TKT-{1043 + int(count)}"
             while conn.execute("SELECT 1 FROM approval_tickets WHERE id = ?", (ticket_id,)).fetchone():
                 ticket_id = f"TKT-{secrets.randbelow(9000) + 1000}"
+            snapshot_json = json.dumps(
+                _build_order_snapshot(
+                    order_id=normalized_order,
+                    refund_amount=float(refund_amount),
+                    reason=reason,
+                    payment_method=norm_pm,
+                    delivery_status=norm_ds,
+                    ai_risk_score=risk,
+                )
+            )
             conn.execute(
                 """
                 INSERT INTO approval_tickets (
                     id, thread_id, order_id, customer_id, customer_name,
                     refund_amount, reason, ai_risk_score, ai_summary, evidence_urls,
-                    payment_method, delivery_status, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+                    payment_method, delivery_status, order_snapshot, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
                 """,
                 (
                     ticket_id,
@@ -523,6 +750,7 @@ def create_approval_ticket(
                     evidence_json,
                     norm_pm,
                     norm_ds,
+                    snapshot_json,
                 ),
             )
             conn.execute(
@@ -631,8 +859,8 @@ def get_ticket_by_id(ticket_id: str) -> dict[str, Any] | None:
 
 
 def get_ticket_counts() -> dict[str, int]:
-    """Return live counts across PENDING, APPROVED, REJECTED, and ALL tickets."""
-    counts = {"PENDING": 0, "APPROVED": 0, "REJECTED": 0, "ALL": 0}
+    """Return live counts across PENDING, AWAITING_CUSTOMER, APPROVED, REJECTED, and ALL tickets."""
+    counts = {"PENDING": 0, "AWAITING_CUSTOMER": 0, "APPROVED": 0, "REJECTED": 0, "ALL": 0}
     with _connect() as conn:
         rows = conn.execute(
             "SELECT status, COUNT(*) AS c FROM approval_tickets GROUP BY status"
@@ -664,7 +892,7 @@ def list_tickets(
     """
     conditions: list[str] = []
     params: list[Any] = []
-    if status and status.upper() in ("PENDING", "APPROVED", "REJECTED"):
+    if status and status.upper() in ("PENDING", "AWAITING_CUSTOMER", "APPROVED", "REJECTED"):
         conditions.append("t.status = ?")
         params.append(status.upper())
     if payment_method and payment_method.upper() in ("CARD", "COD", "B2B_BANK"):
@@ -674,8 +902,9 @@ def list_tickets(
         query += " WHERE " + " AND ".join(conditions)
     query += (
         " ORDER BY CASE WHEN t.status = 'PENDING' THEN 0 "
-        "WHEN t.status = 'APPROVED' AND t.payout_status = 'AWAITING_PAYOUT' THEN 1 "
-        "ELSE 2 END, t.created_at DESC"
+        "WHEN t.status = 'AWAITING_CUSTOMER' THEN 1 "
+        "WHEN t.status = 'APPROVED' AND t.payout_status = 'AWAITING_PAYOUT' THEN 2 "
+        "ELSE 3 END, t.created_at DESC"
     )
 
     with _connect() as conn:
@@ -772,9 +1001,13 @@ def decide_ticket_atomic(
     supervisor: dict[str, Any],
     approved: bool,
     note: str = "",
+    resolution_type: str = "FULL_REFUND",
+    resolution_amount: float | None = None,
+    reject_reason: str = "",
 ) -> tuple[bool, dict[str, Any] | None]:
-    """Atomically transition PENDING -> APPROVED/REJECTED.
+    """Atomically transition PENDING/AWAITING_CUSTOMER -> APPROVED/REJECTED.
 
+    Supports Full Refund, Partial Refund, Store Credit (+10% Bonus), and Structured Reject Reasons.
     Returns (True, updated_ticket) on success, or (False, existing_ticket_or_none) on 409/404.
     """
     decision = "APPROVED" if approved else "REJECTED"
@@ -787,28 +1020,56 @@ def decide_ticket_atomic(
         ).fetchone()
         pm = (row["payment_method"] or "CARD").upper() if row else "CARD"
         amt = float(row["refund_amount"] or 0.0) if row else 0.0
+
+        norm_res_type = ""
+        final_res_amount = 0.0
+        clean_reject_reason = ""
         if not approved:
             next_payout_status = "NOT_APPLICABLE"
+            clean_reject_reason = (reject_reason or note or "Declined by supervisor").strip()
         elif amt <= 0:
             next_payout_status = "NOT_APPLICABLE"
-        elif pm == "CARD":
-            next_payout_status = "AUTO_REFUNDED"
+            norm_res_type = "FULL_REFUND"
+            final_res_amount = 0.0
         else:
-            next_payout_status = "AWAITING_PAYOUT"
+            norm_res_type = (resolution_type or "FULL_REFUND").strip().upper()
+            if norm_res_type == "STORE_CREDIT_BONUS":
+                final_res_amount = round(amt * 1.10, 2)
+                next_payout_status = "STORE_CREDIT_ISSUED"
+            elif norm_res_type == "PARTIAL_REFUND":
+                final_res_amount = round(float(resolution_amount if resolution_amount is not None else amt), 2)
+                next_payout_status = "AUTO_REFUNDED" if pm == "CARD" else "AWAITING_PAYOUT"
+            else:
+                norm_res_type = "FULL_REFUND"
+                final_res_amount = round(amt, 2)
+                next_payout_status = "AUTO_REFUNDED" if pm == "CARD" else "AWAITING_PAYOUT"
 
         cur = conn.execute(
             """
             UPDATE approval_tickets
             SET status = ?,
                 payout_status = ?,
+                resolution_type = ?,
+                resolution_amount = ?,
+                reject_reason = ?,
                 handled_by = ?,
                 handled_at = ?,
                 supervisor_note = ?,
                 locked_by = NULL,
                 locked_at = NULL
-            WHERE id = ? AND status = 'PENDING'
+            WHERE id = ? AND status IN ('PENDING', 'AWAITING_CUSTOMER')
             """,
-            (decision, next_payout_status, supervisor["id"], now_iso, note.strip(), ticket_id),
+            (
+                decision,
+                next_payout_status,
+                norm_res_type,
+                final_res_amount,
+                clean_reject_reason,
+                supervisor["id"],
+                now_iso,
+                note.strip(),
+                ticket_id,
+            ),
         )
         if cur.rowcount == 0:
             conn.rollback()
@@ -824,12 +1085,151 @@ def decide_ticket_atomic(
                 supervisor["id"],
                 supervisor["full_name"],
                 decision,
-                json.dumps({"role": supervisor["role"], "note": note.strip()}),
+                json.dumps(
+                    {
+                        "role": supervisor["role"],
+                        "resolution_type": norm_res_type,
+                        "resolution_amount": final_res_amount,
+                        "reject_reason": clean_reject_reason,
+                        "note": note.strip(),
+                    }
+                ),
             ),
         )
         conn.commit()
 
     return True, get_ticket_by_id(ticket_id)
+
+
+def request_more_info_atomic(
+    *,
+    ticket_id: str,
+    supervisor: dict[str, Any],
+    message: str,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Transition PENDING -> AWAITING_CUSTOMER and log INFO_REQUESTED in the immutable audit trail."""
+    clean_msg = message.strip()
+    if not clean_msg:
+        return None, "EMPTY_MESSAGE"
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT status FROM approval_tickets WHERE id = ?",
+            (ticket_id,),
+        ).fetchone()
+        if row is None:
+            return None, "NOT_FOUND"
+        if row["status"] not in ("PENDING", "AWAITING_CUSTOMER"):
+            return get_ticket_by_id(ticket_id), "ALREADY_HANDLED"
+
+        conn.execute(
+            """
+            UPDATE approval_tickets
+            SET status = 'AWAITING_CUSTOMER',
+                info_request_message = ?,
+                locked_by = NULL,
+                locked_at = NULL
+            WHERE id = ? AND status IN ('PENDING', 'AWAITING_CUSTOMER')
+            """,
+            (clean_msg, ticket_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO audit_logs (ticket_id, actor_id, actor_name, action, metadata)
+            VALUES (?, ?, ?, 'INFO_REQUESTED', ?)
+            """,
+            (
+                ticket_id,
+                supervisor["id"],
+                supervisor["full_name"],
+                json.dumps({"role": supervisor["role"], "message": clean_msg}),
+            ),
+        )
+        conn.commit()
+    return get_ticket_by_id(ticket_id), None
+
+
+def submit_customer_info_reply(
+    *,
+    ticket_id: str,
+    message: str = "",
+    evidence_urls: list[dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Allow a customer to reply to an AWAITING_CUSTOMER request.
+
+    Keeps the ticket inside AWAITING_CUSTOMER (AWAITING INFO tab) with info_request_message=''
+    so supervisors immediately see the follow-up reply & new proof inside the AWAITING INFO tab.
+    """
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT status, evidence_urls, reason FROM approval_tickets WHERE id = ?",
+            (ticket_id,),
+        ).fetchone()
+        if row is None:
+            return None, "NOT_FOUND"
+        if str(row["status"] or "") != "AWAITING_CUSTOMER":
+            return get_ticket_by_id(ticket_id), "NOT_AWAITING_CUSTOMER"
+
+        try:
+            existing_ev = json.loads(row["evidence_urls"] or "[]")
+            if not isinstance(existing_ev, list):
+                existing_ev = []
+        except Exception:
+            existing_ev = []
+        if evidence_urls:
+            existing_ev.extend(evidence_urls)
+
+        clean_msg = message.strip()
+        updated_reason = row["reason"] or ""
+        if clean_msg:
+            updated_reason = f"{updated_reason} | Customer follow-up: {clean_msg}"
+
+        conn.execute(
+            """
+            UPDATE approval_tickets
+            SET status = 'AWAITING_CUSTOMER',
+                evidence_urls = ?,
+                reason = ?,
+                info_request_message = '',
+                locked_by = NULL,
+                locked_at = NULL
+            WHERE id = ? AND status = 'AWAITING_CUSTOMER'
+            """,
+            (json.dumps(existing_ev), updated_reason, ticket_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO audit_logs (ticket_id, actor_id, actor_name, action, metadata)
+            VALUES (?, 'CUSTOMER', 'Storefront Customer', 'CUSTOMER_INFO_PROVIDED', ?)
+            """,
+            (
+                ticket_id,
+                json.dumps({"message": clean_msg, "added_evidence": len(evidence_urls or [])}),
+            ),
+        )
+        conn.commit()
+    return get_ticket_by_id(ticket_id), None
+
+
+def get_latest_ticket_for_thread(thread_id: str) -> dict[str, Any] | None:
+    """Return the most recent approval ticket for a given customer chat thread_id."""
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT t.*,
+                   sl.full_name AS locked_by_name,
+                   sh.full_name AS handled_by_name,
+                   sp.full_name AS paid_by_name
+            FROM approval_tickets t
+            LEFT JOIN supervisors sl ON sl.id = t.locked_by
+            LEFT JOIN supervisors sh ON sh.id = t.handled_by
+            LEFT JOIN supervisors sp ON sp.id = t.paid_by
+            WHERE t.thread_id = ?
+            ORDER BY t.created_at DESC
+            LIMIT 1
+            """,
+            (thread_id,),
+        ).fetchone()
+    return _row_to_ticket(row) if row is not None else None
 
 
 def _mask_payout_detail(method: str, raw_detail: str) -> str:
@@ -913,6 +1313,7 @@ def get_approved_cod_ticket_for_thread(thread_id: str) -> dict[str, Any] | None:
             WHERE t.thread_id = ?
               AND t.status = 'APPROVED'
               AND t.payment_method IN ('COD', 'B2B_BANK')
+              AND COALESCE(t.payout_status, '') != 'STORE_CREDIT_ISSUED'
             ORDER BY t.created_at DESC
             LIMIT 1
             """,

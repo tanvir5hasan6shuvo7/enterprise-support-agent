@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.automation.n8n_notifier import notify_n8n
 from app.config import settings
+from app.guardrails import redact_sensitive_info
 from app.hitl.queue_store import get_hitl_queue_store
 from app.logging_config import get_request_id
 from app.services.audit import record_audit_event
@@ -35,7 +36,9 @@ from app.services.supervisors import (
     mark_ticket_paid_atomic,
     record_supervisor_audit,
     release_ticket_lock,
+    request_more_info_atomic,
     save_cod_payout_preference,
+    submit_customer_info_reply,
     verify_supervisor_password_by_id,
 )
 
@@ -76,6 +79,19 @@ class TicketDecisionRequest(BaseModel):
     approved: bool
     note: str = Field(default="", max_length=500)
     confirm_password: str = Field(default="", max_length=200)
+    resolution_type: str = Field(default="FULL_REFUND", max_length=32)
+    resolution_amount: float | None = Field(default=None, ge=0.0)
+    reject_reason: str = Field(default="", max_length=300)
+
+
+class RequestInfoRequest(BaseModel):
+    message: str = Field(..., min_length=3, max_length=500)
+
+
+class CustomerReplyInfoRequest(BaseModel):
+    ticket_id: str = Field(..., min_length=3, max_length=32)
+    message: str = Field(default="", max_length=500)
+    evidence_urls: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CodPayoutRequest(BaseModel):
@@ -295,7 +311,7 @@ async def get_customer_payout_status(ticket_id: str) -> dict[str, Any]:
     return {
         "ticket_id": ticket["id"],
         "order_id": ticket["order_id"],
-        "refund_amount": ticket["refund_amount"],
+        "refund_amount": ticket.get("resolution_amount") or ticket["refund_amount"],
         "payout_status": ticket.get("payout_status") or "AWAITING_PAYOUT",
         "payout_reference": ticket.get("payout_reference") or "",
         "payout_preference": ticket.get("payout_preference") or "",
@@ -374,7 +390,7 @@ async def decide_supervisor_ticket(
     if ticket is None:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found.")
 
-    if ticket["status"] != "PENDING":
+    if ticket["status"] not in ("PENDING", "AWAITING_CUSTOMER"):
         raise HTTPException(
             status_code=409,
             detail=(
@@ -384,25 +400,45 @@ async def decide_supervisor_ticket(
             ),
         )
 
-    # 1. Role-based Tiered Approval Limit check (applies when approving)
+    # 1. Resolution validation + Role-based Tiered Approval Limit check
     refund_amount = float(ticket["refund_amount"])
     max_limit = float(supervisor["max_refund_limit"])
-    if req.approved and refund_amount > max_limit:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                f"Refund of ${refund_amount:,.2f} exceeds your {supervisor['role']} limit "
-                f"(${max_limit:,.2f}). Requires Finance Manager or Admin approval."
-            ),
-        )
+    res_type = (req.resolution_type or "FULL_REFUND").strip().upper()
+    if req.approved:
+        if res_type not in ("FULL_REFUND", "PARTIAL_REFUND", "STORE_CREDIT_BONUS"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid resolution_type. Choose FULL_REFUND, PARTIAL_REFUND, or STORE_CREDIT_BONUS.",
+            )
+        if res_type == "PARTIAL_REFUND":
+            if req.resolution_amount is None or req.resolution_amount <= 0 or req.resolution_amount > refund_amount:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Partial refund amount must be greater than $0 and at most ${refund_amount:,.2f}.",
+                )
+            limit_check_amount = float(req.resolution_amount)
+        else:
+            limit_check_amount = refund_amount
 
-    # 2. Atomic Concurrency Lock (WHERE id = ? AND status = 'PENDING')
+        if limit_check_amount > max_limit:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Refund of ${limit_check_amount:,.2f} exceeds your {supervisor['role']} limit "
+                    f"(${max_limit:,.2f}). Requires Finance Manager or Admin approval."
+                ),
+            )
+
+    # 2. Atomic Concurrency Lock (WHERE id = ? AND status IN ('PENDING', 'AWAITING_CUSTOMER'))
     # Supervisor identity is already verified via tab-scoped HS256 JWT (sessionStorage).
     updated, result_ticket = decide_ticket_atomic(
         ticket_id=ticket_id,
         supervisor=supervisor,
         approved=req.approved,
         note=req.note,
+        resolution_type=res_type,
+        resolution_amount=req.resolution_amount,
+        reject_reason=req.reject_reason,
     )
     if not updated:
         if result_ticket is None:
@@ -547,6 +583,49 @@ async def mark_supervisor_ticket_paid(
         raise HTTPException(
             status_code=400,
             detail=f"Ticket {ticket_id} is not eligible for manual payout settlement.",
+        )
+    return {"ticket": ticket}
+
+
+@router.post("/supervisor/tickets/{ticket_id}/request-info", tags=["Supervisor Console"])
+async def request_info_supervisor_ticket(
+    ticket_id: str,
+    req: RequestInfoRequest,
+    supervisor: dict[str, Any] = Depends(require_supervisor),
+) -> dict[str, Any]:
+    """Transition PENDING -> AWAITING_CUSTOMER and send a structured action-required card to the customer."""
+    ticket, err = request_more_info_atomic(
+        ticket_id=ticket_id,
+        supervisor=supervisor,
+        message=req.message,
+    )
+    if err == "EMPTY_MESSAGE":
+        raise HTTPException(status_code=400, detail="Please provide a clear message for the customer.")
+    if err == "NOT_FOUND" or ticket is None:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found.")
+    if err == "ALREADY_HANDLED":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Ticket {ticket_id} has already been resolved ({ticket['status']}).",
+        )
+    return {"ticket": ticket}
+
+
+@router.post("/chat/customer-reply-info", tags=["Customer Media"])
+async def customer_reply_info(req: CustomerReplyInfoRequest) -> dict[str, Any]:
+    """Allow a customer to respond to an AWAITING_CUSTOMER info request (PII-redacted before DB storage)."""
+    clean_msg = redact_sensitive_info(req.message or "")
+    ticket, err = submit_customer_info_reply(
+        ticket_id=req.ticket_id,
+        message=clean_msg,
+        evidence_urls=req.evidence_urls,
+    )
+    if err == "NOT_FOUND" or ticket is None:
+        raise HTTPException(status_code=404, detail=f"Ticket {req.ticket_id} not found.")
+    if err == "NOT_AWAITING_CUSTOMER":
+        raise HTTPException(
+            status_code=409,
+            detail="This ticket is no longer awaiting additional information.",
         )
     return {"ticket": ticket}
 

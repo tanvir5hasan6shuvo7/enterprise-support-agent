@@ -8,14 +8,18 @@ import {
   CheckCircle2,
   Eye,
   Film,
+  Gift,
   Image as ImageIcon,
   KeyRound,
   Lock,
   LogOut,
+  MessageSquareMore,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
+  Star,
   Users,
   X,
   XCircle,
@@ -42,6 +46,7 @@ import {
   markSupervisorTicketPaid,
   markSupervisorVerifiedInTab,
   releaseSupervisorTicket,
+  requestMoreInfoTicket,
   resolveMediaUrl,
   setSupervisorJwt,
   verifySupervisorPassword,
@@ -52,12 +57,27 @@ import {
   type TicketCounts,
 } from "@/lib/supervisorApi";
 
+const REJECT_REASON_OPTIONS = [
+  "Insufficient or unclear proof (Photo/Video)",
+  "Outside 30-day return/refund window",
+  "Non-returnable or final-sale item",
+  "Order details mismatch / Fraud flag",
+  "Other (Custom reason)",
+] as const;
+
+const REQUEST_INFO_TEMPLATES = [
+  "Please upload a clearer photo of the damaged area in good lighting.",
+  "Please include the shipping label and packing slip in the photo.",
+  "Please share a short 5–10 second video showing the defect clearly.",
+] as const;
+
 export default function SupervisorDashboardPage() {
   const router = useRouter();
   const [supervisor, setSupervisor] = useState<SupervisorProfile | null>(null);
   const [tickets, setTickets] = useState<ApprovalTicket[]>([]);
   const [ticketCounts, setTicketCounts] = useState<TicketCounts>({
     PENDING: 0,
+    AWAITING_CUSTOMER: 0,
     APPROVED: 0,
     REJECTED: 0,
     ALL: 0,
@@ -75,13 +95,46 @@ export default function SupervisorDashboardPage() {
   >({});
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
 
-  // Lightbox viewer for image/video proof
-  const [lightboxMedia, setLightboxMedia] = useState<EvidenceItem | null>(null);
+  // Side-by-Side Proof Comparison Lightbox
+  const [lightboxMedia, setLightboxMedia] = useState<{
+    item: EvidenceItem;
+    officialImageUrl: string;
+    productTitle: string;
+    orderId: string;
+  } | null>(null);
+
+  // Revenue-Retention Approval Modal (Full / Partial / Store Credit +10%)
+  const [approveModalTicket, setApproveModalTicket] =
+    useState<ApprovalTicket | null>(null);
+  const [resolutionType, setResolutionType] = useState<
+    "FULL_REFUND" | "PARTIAL_REFUND" | "STORE_CREDIT_BONUS"
+  >("FULL_REFUND");
+  const [partialAmountInput, setPartialAmountInput] = useState("");
+  const [resolutionNoteInput, setResolutionNoteInput] = useState("");
+  const [approveModalError, setApproveModalError] = useState<string | null>(null);
+
+  // Structured Reject Reason Modal
+  const [rejectModalTicket, setRejectModalTicket] =
+    useState<ApprovalTicket | null>(null);
+  const [selectedRejectReason, setSelectedRejectReason] = useState<string>(
+    REJECT_REASON_OPTIONS[0]
+  );
+  const [customRejectReason, setCustomRejectReason] = useState("");
+  const [rejectModalError, setRejectModalError] = useState<string | null>(null);
+
+  // 3rd Action: Request More Info Modal (AWAITING_CUSTOMER)
+  const [infoModalTicket, setInfoModalTicket] = useState<ApprovalTicket | null>(
+    null
+  );
+  const [infoMessageInput, setInfoMessageInput] = useState<string>(
+    REQUEST_INFO_TEMPLATES[0]
+  );
+  const [infoModalError, setInfoModalError] = useState<string | null>(null);
 
   // Per-tab, per-supervisor first-action password verification modal
   const [pendingAction, setPendingAction] = useState<{
     ticket: ApprovalTicket;
-    approved: boolean;
+    intent: "approve" | "reject" | "request_info";
   } | null>(null);
   const [confirmPaidAction, setConfirmPaidAction] = useState<{
     ticket: ApprovalTicket;
@@ -176,41 +229,97 @@ export default function SupervisorDashboardPage() {
     }
   }
 
-  async function executeDecision(ticket: ApprovalTicket, approved: boolean) {
+  async function executeDecision(params: {
+    ticket: ApprovalTicket;
+    approved: boolean;
+    note?: string;
+    resolutionType?: "FULL_REFUND" | "PARTIAL_REFUND" | "STORE_CREDIT_BONUS";
+    resolutionAmount?: number;
+    rejectReason?: string;
+  }) {
+    const { ticket, approved } = params;
     setBannerError(null);
     setBannerSuccess(null);
     setBusyTicketId(ticket.id);
 
-    const note = notesByTicket[ticket.id] || "";
+    const note = (params.note ?? notesByTicket[ticket.id] ?? "").trim();
     const result = await decideSupervisorTicket({
       ticketId: ticket.id,
       approved,
       note,
+      resolutionType: params.resolutionType || "FULL_REFUND",
+      resolutionAmount: params.resolutionAmount,
+      rejectReason: params.rejectReason || "",
     });
     setBusyTicketId(null);
 
     if (!result.ok) {
       setBannerError(`HTTP ${result.status}: ${result.detail}`);
       await loadData(true);
-      return;
+      return false;
     }
 
+    const resLabel = !approved
+      ? `REJECTED (${params.rejectReason || "Declined"})`
+      : params.resolutionType === "STORE_CREDIT_BONUS"
+      ? `APPROVED · Store Credit +10% ($${(
+          result.ticket.resolution_amount || ticket.refund_amount * 1.1
+        ).toFixed(2)})`
+      : params.resolutionType === "PARTIAL_REFUND"
+      ? `APPROVED · Partial Refund ($${(
+          result.ticket.resolution_amount || params.resolutionAmount || 0
+        ).toFixed(2)})`
+      : "APPROVED · Full Refund";
+
     setBannerSuccess(
-      `${ticket.id} (${ticket.order_id}) ${
-        approved ? "APPROVED" : "REJECTED"
-      } atomically and synced to customer chat.`
+      `${ticket.id} (${ticket.order_id}) ${resLabel} — synced to customer chat.`
     );
     await loadData(true);
+    return true;
   }
 
-  function requestDecision(ticket: ApprovalTicket, approved: boolean) {
+  function openActionFlow(
+    ticket: ApprovalTicket,
+    intent: "approve" | "reject" | "request_info"
+  ) {
+    if (intent === "approve") {
+      if (ticket.refund_amount <= 0) {
+        void executeDecision({ ticket, approved: true });
+        return;
+      }
+      setResolutionType("FULL_REFUND");
+      setPartialAmountInput(
+        Math.min(
+          ticket.refund_amount,
+          Math.max(10, Math.round(ticket.refund_amount * 0.5))
+        ).toString()
+      );
+      setResolutionNoteInput(notesByTicket[ticket.id] || "");
+      setApproveModalError(null);
+      setApproveModalTicket(ticket);
+    } else if (intent === "reject") {
+      setSelectedRejectReason(REJECT_REASON_OPTIONS[0]);
+      setCustomRejectReason("");
+      setRejectModalError(null);
+      setRejectModalTicket(ticket);
+    } else {
+      setInfoMessageInput(REQUEST_INFO_TEMPLATES[0]);
+      setInfoModalError(null);
+      setInfoModalTicket(ticket);
+    }
+  }
+
+  function requestDecision(
+    ticket: ApprovalTicket,
+    intent: "approve" | "reject" | "request_info"
+  ) {
     if (supervisor && !isSupervisorVerifiedInTab(supervisor.id)) {
       setVerifyPasswordInput("");
       setVerifyError(null);
-      setPendingAction({ ticket, approved });
+      setPendingAction({ ticket, intent });
       return;
     }
-    void executeDecision(ticket, approved);
+    openActionFlow(ticket, intent);
   }
 
   async function handleConfirmTabPassword(e: React.FormEvent) {
@@ -228,7 +337,97 @@ export default function SupervisorDashboardPage() {
     const action = pendingAction;
     setPendingAction(null);
     setVerifyPasswordInput("");
-    await executeDecision(action.ticket, action.approved);
+    openActionFlow(action.ticket, action.intent);
+  }
+
+  async function handleSubmitApproveModal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!approveModalTicket) return;
+    setApproveModalError(null);
+    let parsedPartial: number | undefined;
+    if (resolutionType === "PARTIAL_REFUND") {
+      parsedPartial = Number(partialAmountInput);
+      if (
+        !Number.isFinite(parsedPartial) ||
+        parsedPartial <= 0 ||
+        parsedPartial > approveModalTicket.refund_amount
+      ) {
+        setApproveModalError(
+          `Enter a partial amount between $1 and $${approveModalTicket.refund_amount.toFixed(2)}.`
+        );
+        return;
+      }
+      if (supervisor && parsedPartial > supervisor.max_refund_limit) {
+        setApproveModalError(
+          `$${parsedPartial.toFixed(2)} exceeds your ${supervisor.role.replace("_", " ")} limit ($${supervisor.max_refund_limit.toLocaleString()}).`
+        );
+        return;
+      }
+    } else if (
+      supervisor &&
+      approveModalTicket.refund_amount > supervisor.max_refund_limit
+    ) {
+      setApproveModalError(
+        `Full order amount ($${approveModalTicket.refund_amount.toLocaleString()}) exceeds your ${supervisor.role.replace("_", " ")} limit ($${supervisor.max_refund_limit.toLocaleString()}). Choose a Partial Refund within your limit or escalate to Finance Manager.`
+      );
+      return;
+    }
+
+    const ok = await executeDecision({
+      ticket: approveModalTicket,
+      approved: true,
+      note: resolutionNoteInput,
+      resolutionType,
+      resolutionAmount: parsedPartial,
+    });
+    if (ok) setApproveModalTicket(null);
+  }
+
+  async function handleSubmitRejectModal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rejectModalTicket) return;
+    setRejectModalError(null);
+    const isOther = selectedRejectReason === "Other (Custom reason)";
+    const finalReason = isOther
+      ? customRejectReason.trim()
+      : selectedRejectReason;
+    if (!finalReason) {
+      setRejectModalError("Please provide a custom rejection reason.");
+      return;
+    }
+    const ok = await executeDecision({
+      ticket: rejectModalTicket,
+      approved: false,
+      note: notesByTicket[rejectModalTicket.id] || "",
+      rejectReason: finalReason,
+    });
+    if (ok) setRejectModalTicket(null);
+  }
+
+  async function handleSubmitRequestInfo(e: React.FormEvent) {
+    e.preventDefault();
+    if (!infoModalTicket) return;
+    setInfoModalError(null);
+    const cleanMsg = infoMessageInput.trim();
+    if (cleanMsg.length < 3) {
+      setInfoModalError("Please enter a clear message for the customer.");
+      return;
+    }
+    setBusyTicketId(infoModalTicket.id);
+    const res = await requestMoreInfoTicket({
+      ticketId: infoModalTicket.id,
+      message: cleanMsg,
+    });
+    setBusyTicketId(null);
+    if (!res.ok) {
+      setInfoModalError(`HTTP ${res.status}: ${res.detail}`);
+      return;
+    }
+    setBannerSuccess(
+      `Requested additional info for ${infoModalTicket.id} — status moved to AWAITING_CUSTOMER and pushed to Customer UI.`
+    );
+    setInfoModalTicket(null);
+    await loadData(true);
   }
 
   const PAYOUT_GATEWAYS = [
@@ -396,7 +595,15 @@ export default function SupervisorDashboardPage() {
           <div className="min-w-0 max-w-full space-y-4 lg:col-span-8">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                {(["PENDING", "APPROVED", "REJECTED", "ALL"] as const).map((tab) => {
+                {(
+                  [
+                    { key: "PENDING", label: "PENDING" },
+                    { key: "AWAITING_CUSTOMER", label: "AWAITING INFO" },
+                    { key: "APPROVED", label: "APPROVED" },
+                    { key: "REJECTED", label: "REJECTED" },
+                    { key: "ALL", label: "ALL" },
+                  ] as const
+                ).map(({ key: tab, label }) => {
                   const count = ticketCounts[tab] ?? 0;
                   const alertPending =
                     tab === "PENDING" && statusFilter !== "PENDING" && count > 0;
@@ -419,7 +626,7 @@ export default function SupervisorDashboardPage() {
                       {alertPending && (
                         <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
                       )}
-                      <span>{tab}</span>
+                      <span>{label}</span>
                       <span
                         className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
                           alertPending
@@ -479,9 +686,12 @@ export default function SupervisorDashboardPage() {
                     supervisor !== null &&
                     ticket.refund_amount > supervisor.max_refund_limit;
                   const isPending = ticket.status === "PENDING";
+                  const isAwaitingCustomer = ticket.status === "AWAITING_CUSTOMER";
+                  const isActionable = isPending || isAwaitingCustomer;
                   const lockedByOther =
                     Boolean(ticket.locked_by) &&
                     ticket.locked_by !== supervisor?.id;
+                  const snap = ticket.order_snapshot;
 
                   return (
                     <Card
@@ -575,6 +785,119 @@ export default function SupervisorDashboardPage() {
                       </CardHeader>
 
                       <CardContent className="space-y-3 text-xs">
+                        {/* 1. Auto-Hydrated Order & Policy Snapshot + Customer LTV Strip */}
+                        {snap && (
+                          <div className="space-y-2.5 rounded-xl border border-zinc-800/90 bg-zinc-950/90 p-3">
+                            {/* Top Strip: Customer LTV & Risk */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {snap.customer_tier === "HIGH_RISK" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-red-500/45 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-red-200">
+                                    <AlertTriangle className="h-3 w-3 text-red-400" />
+                                    High Risk · Total Spent: $
+                                    {snap.customer_ltv.toLocaleString()} ·{" "}
+                                    {snap.past_refunds_60d} Refunds in 60d
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                                    <Star className="h-3 w-3 fill-amber-300 text-amber-300" />
+                                    VIP Customer · Total Spent: $
+                                    {snap.customer_ltv.toLocaleString()} · Past
+                                    Refunds: {snap.past_refunds_60d}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[10px] font-medium text-zinc-500">
+                                Shopify Admin API · Hydrated
+                              </span>
+                            </div>
+
+                            {/* Compact Horizontal Product Row */}
+                            <div className="flex items-start gap-3">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={resolveMediaUrl(
+                                  snap.product_image_url ||
+                                    "/samples/product-grinder.svg"
+                                )}
+                                alt={snap.product_title}
+                                className="h-14 w-14 shrink-0 rounded-lg border border-zinc-800 bg-zinc-900 object-cover"
+                              />
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <div className="font-semibold text-zinc-100">
+                                    {snap.product_title}
+                                  </div>
+                                  <Badge
+                                    variant="outline"
+                                    className={`text-[10px] ${
+                                      snap.return_policy_tag
+                                        .toLowerCase()
+                                        .includes("final")
+                                        ? "border-red-500/45 bg-red-500/10 text-red-300"
+                                        : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                                    }`}
+                                  >
+                                    {snap.return_policy_tag}
+                                  </Badge>
+                                </div>
+                                <div className="text-[11px] text-zinc-400">
+                                  {snap.product_variant} ·{" "}
+                                  <span className="text-zinc-300">
+                                    {snap.delivered_at}
+                                  </span>
+                                </div>
+
+                                {/* Deterministic Pre-Check Badges */}
+                                {Array.isArray(snap.pre_checks) &&
+                                  snap.pre_checks.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 pt-1">
+                                      {snap.pre_checks.map((chk, i) => (
+                                        <span
+                                          key={`${chk.label}-${i}`}
+                                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${
+                                            chk.status === "pass"
+                                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                                              : chk.status === "fail"
+                                              ? "border-red-500/45 bg-red-500/10 text-red-300"
+                                              : "border-amber-500/45 bg-amber-500/10 text-amber-200"
+                                          }`}
+                                        >
+                                          {chk.status === "pass"
+                                            ? "✓"
+                                            : chk.status === "fail"
+                                            ? "✕"
+                                            : "⚠"}{" "}
+                                          {chk.label}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {isAwaitingCustomer && ticket.info_request_message ? (
+                          <div className="flex items-start gap-2 rounded-lg border border-amber-500/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                            <MessageSquareMore className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                            <div>
+                              <span className="font-semibold text-amber-200">
+                                Awaiting Customer Info:
+                              </span>{" "}
+                              &ldquo;{ticket.info_request_message}&rdquo;
+                            </div>
+                          </div>
+                        ) : isAwaitingCustomer ? (
+                          <div className="flex items-center gap-2 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200">
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                            <span>
+                              <strong>Customer Replied · New Proof / Follow-Up Received!</strong>{" "}
+                              Review the updated reason &amp; attached proof below, then Approve or Reject.
+                            </span>
+                          </div>
+                        ) : null}
+
                         <div className="rounded-lg border border-zinc-800 bg-zinc-950/90 p-3">
                           <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                             Customer Reason &amp; AI Risk Summary
@@ -587,18 +910,29 @@ export default function SupervisorDashboardPage() {
                           </p>
                         </div>
 
-                        {/* Evidence Proof Thumbnails (Lightbox Trigger) */}
+                        {/* Evidence Proof Thumbnails (Side-by-Side Comparison Lightbox Trigger) */}
                         {ticket.evidence_urls.length > 0 && (
                           <div>
                             <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                              Attached Customer Proof ({ticket.evidence_urls.length})
+                              Attached Customer Proof ({ticket.evidence_urls.length}) · Click for Side-by-Side SKU Comparison
                             </div>
                             <div className="flex flex-wrap gap-2">
                               {ticket.evidence_urls.map((ev, idx) => (
                                 <button
                                   key={`${ev.url}-${idx}`}
                                   type="button"
-                                  onClick={() => setLightboxMedia(ev)}
+                                  onClick={() =>
+                                    setLightboxMedia({
+                                      item: ev,
+                                      officialImageUrl:
+                                        snap?.product_image_url ||
+                                        "/samples/product-grinder.svg",
+                                      productTitle:
+                                        snap?.product_title ||
+                                        "Official Shopify Product",
+                                      orderId: ticket.order_id,
+                                    })
+                                  }
                                   className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200 transition hover:border-emerald-500/50 hover:text-emerald-300"
                                 >
                                   {ev.type === "video" ? (
@@ -615,20 +949,20 @@ export default function SupervisorDashboardPage() {
                         )}
 
                         {/* Tiered Approval Limit Warning */}
-                        {isPending && exceedsLimit && (
+                        {isActionable && exceedsLimit && (
                           <div className="flex items-center gap-2 rounded-lg border border-amber-500/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                             <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" />
                             <span>
-                              <strong>Tiered Limit Blocked:</strong> ${ticket.refund_amount.toLocaleString()} exceeds your{" "}
+                              <strong>Tiered Limit Notice:</strong> Full refund (${ticket.refund_amount.toLocaleString()}) exceeds your{" "}
                               {supervisor?.role.replace("_", " ")} limit ($
                               {supervisor?.max_refund_limit.toLocaleString()}).{" "}
-                              <strong>Requires Finance Manager (Marcus Vance) Approval.</strong>
+                              <strong>Requires Finance Manager (Marcus Vance) Approval</strong> (or you can issue a Partial Refund within your limit).
                             </span>
                           </div>
                         )}
 
                         {/* Decision Controls */}
-                        {isPending ? (
+                        {isActionable ? (
                           <div className="space-y-2.5 border-t border-zinc-800 pt-3">
                             <Input
                               value={notesByTicket[ticket.id] || ""}
@@ -659,10 +993,10 @@ export default function SupervisorDashboardPage() {
                                   type="button"
                                   variant="outline"
                                   size="sm"
-                                  disabled={busyTicketId === ticket.id || lockedByOther}
+                                  disabled={busyTicketId === ticket.id || lockedByOther || isAwaitingCustomer}
                                   onClick={() => handleClaim(ticket.id)}
                                   className={`h-8 text-xs ${
-                                    busyTicketId === ticket.id || lockedByOther
+                                    busyTicketId === ticket.id || lockedByOther || isAwaitingCustomer
                                       ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
                                       : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800"
                                   }`}
@@ -670,17 +1004,30 @@ export default function SupervisorDashboardPage() {
                                   <Lock className="mr-1.5 h-3 w-3 text-amber-300" />
                                   {lockedByOther
                                     ? `Locked by ${ticket.locked_by_name}`
+                                    : isAwaitingCustomer
+                                    ? "Waiting on Customer"
                                     : "Claim / Soft-Lock"}
                                 </Button>
                               )}
 
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <Button
                                   type="button"
                                   variant="outline"
                                   size="sm"
                                   disabled={busyTicketId === ticket.id}
-                                  onClick={() => requestDecision(ticket, false)}
+                                  onClick={() => requestDecision(ticket, "request_info")}
+                                  className="h-8 border-amber-500/45 bg-amber-500/10 text-xs text-amber-200 hover:bg-amber-500/20"
+                                >
+                                  <MessageSquareMore className="mr-1.5 h-3.5 w-3.5" />
+                                  Request Info
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={busyTicketId === ticket.id}
+                                  onClick={() => requestDecision(ticket, "reject")}
                                   className="h-8 border-red-500/45 bg-red-500/10 text-xs text-red-300 hover:bg-red-500/20"
                                 >
                                   <XCircle className="mr-1.5 h-3.5 w-3.5" />
@@ -689,19 +1036,17 @@ export default function SupervisorDashboardPage() {
                                 <Button
                                   type="button"
                                   size="sm"
-                                  disabled={
-                                    busyTicketId === ticket.id || exceedsLimit
-                                  }
-                                  onClick={() => requestDecision(ticket, true)}
+                                  disabled={busyTicketId === ticket.id}
+                                  onClick={() => requestDecision(ticket, "approve")}
                                   className={`h-8 text-xs font-semibold ${
-                                    busyTicketId === ticket.id || exceedsLimit
+                                    busyTicketId === ticket.id
                                       ? "cursor-not-allowed bg-zinc-800 text-zinc-500"
                                       : "bg-emerald-600 text-white hover:bg-emerald-500"
                                   }`}
                                 >
                                   <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
                                   {ticket.refund_amount > 0
-                                    ? "Approve Refund"
+                                    ? "Approve / Resolve"
                                     : "Approve Request"}
                                 </Button>
                               </div>
@@ -709,18 +1054,51 @@ export default function SupervisorDashboardPage() {
                           </div>
                         ) : (
                           <div className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-[11px] text-zinc-400">
-                            <div>
-                              Handled by{" "}
-                              <strong className="text-zinc-200">
-                                {ticket.handled_by_name || ticket.handled_by}
-                              </strong>{" "}
-                              at {ticket.handled_at}
-                              {ticket.supervisor_note
-                                ? ` · Note: "${ticket.supervisor_note}"`
-                                : ""}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                Handled by{" "}
+                                <strong className="text-zinc-200">
+                                  {ticket.handled_by_name || ticket.handled_by}
+                                </strong>{" "}
+                                at {ticket.handled_at}
+                                {ticket.supervisor_note
+                                  ? ` · Note: "${ticket.supervisor_note}"`
+                                  : ""}
+                              </div>
+                              {ticket.status === "APPROVED" && ticket.resolution_type && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-300"
+                                >
+                                  {ticket.resolution_type === "STORE_CREDIT_BONUS"
+                                    ? `Store Credit +10% ($${(
+                                        ticket.resolution_amount || ticket.refund_amount * 1.1
+                                      ).toFixed(2)})`
+                                    : ticket.resolution_type === "PARTIAL_REFUND"
+                                    ? `Partial Refund ($${(
+                                        ticket.resolution_amount || ticket.refund_amount
+                                      ).toFixed(2)})`
+                                    : `Full Refund ($${(
+                                        ticket.resolution_amount || ticket.refund_amount
+                                      ).toFixed(2)})`}
+                                </Badge>
+                              )}
                             </div>
+                            {ticket.status === "REJECTED" && ticket.reject_reason && (
+                              <div className="rounded-md border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-200">
+                                <strong>Declined Reason:</strong> {ticket.reject_reason}
+                              </div>
+                            )}
+                            {ticket.status === "APPROVED" &&
+                              ticket.resolution_type === "STORE_CREDIT_BONUS" && (
+                                <div className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-emerald-300">
+                                  <Gift className="h-3.5 w-3.5" />
+                                  Instant Store Credit (+10% Revenue Retained) — Issued directly to customer account
+                                </div>
+                              )}
                             {ticket.status === "APPROVED" &&
                               ticket.refund_amount > 0 &&
+                              ticket.resolution_type !== "STORE_CREDIT_BONUS" &&
                               (ticket.payment_method === "COD" ||
                                 ticket.payment_method === "B2B_BANK") && (
                                 <div className="mt-2 space-y-2 border-t border-zinc-800 pt-2">
@@ -882,40 +1260,460 @@ export default function SupervisorDashboardPage() {
         </div>
       </main>
 
-      {/* Media Proof Lightbox Dialog */}
+      {/* Side-by-Side Proof Comparison Lightbox Dialog */}
       <Dialog
         open={Boolean(lightboxMedia)}
         onOpenChange={(open) => {
           if (!open) setLightboxMedia(null);
         }}
       >
-        <DialogContent className="border-zinc-800 bg-zinc-950 text-zinc-100 sm:max-w-2xl">
+        <DialogContent className="border-zinc-800 bg-zinc-950 text-zinc-100 sm:max-w-4xl">
           <DialogHeader>
-            <DialogTitle className="text-sm">
-              {lightboxMedia?.label || "Customer Media Proof"}
+            <DialogTitle className="flex items-center gap-2 text-sm">
+              <Eye className="h-4 w-4 text-emerald-400" />
+              Side-by-Side Fraud Verification · {lightboxMedia?.orderId}
             </DialogTitle>
             <DialogDescription className="text-xs text-zinc-400">
-              Verified attachment submitted with the refund ticket.
+              Compare the official Shopify product catalog image against the customer&apos;s submitted proof photo/video.
             </DialogDescription>
           </DialogHeader>
           {lightboxMedia && (
-            <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900">
-              {lightboxMedia.type === "video" &&
-              !lightboxMedia.url.endsWith(".svg") ? (
-                <video
-                  src={resolveMediaUrl(lightboxMedia.url)}
-                  controls
-                  className="max-h-[420px] w-full"
-                />
-              ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={resolveMediaUrl(lightboxMedia.url)}
-                  alt={lightboxMedia.label || "Customer evidence"}
-                  className="max-h-[460px] w-full object-contain"
-                />
-              )}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-300">
+                  <span>Official Shopify Product SKU</span>
+                  <Badge
+                    variant="outline"
+                    className="border-zinc-700 text-[10px] text-zinc-400"
+                  >
+                    Catalog Reference
+                  </Badge>
+                </div>
+                <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={resolveMediaUrl(lightboxMedia.officialImageUrl)}
+                    alt={lightboxMedia.productTitle}
+                    className="h-[300px] w-full object-contain"
+                  />
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  {lightboxMedia.productTitle}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
+                  <span>Customer Uploaded Proof</span>
+                  <Badge
+                    variant="outline"
+                    className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-300"
+                  >
+                    Submitted Evidence
+                  </Badge>
+                </div>
+                <div className="overflow-hidden rounded-xl border border-emerald-500/35 bg-zinc-900 p-2">
+                  {lightboxMedia.item.type === "video" &&
+                  !lightboxMedia.item.url.endsWith(".svg") ? (
+                    <video
+                      src={resolveMediaUrl(lightboxMedia.item.url)}
+                      controls
+                      className="h-[300px] w-full"
+                    />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={resolveMediaUrl(lightboxMedia.item.url)}
+                      alt={lightboxMedia.item.label || "Customer evidence"}
+                      className="h-[300px] w-full object-contain"
+                    />
+                  )}
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  {lightboxMedia.item.label || "Customer attachment"}
+                </p>
+              </div>
             </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Revenue-Retention Approval Modal (Full Refund / Partial Refund / Store Credit +10%) */}
+      <Dialog
+        open={Boolean(approveModalTicket)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setApproveModalTicket(null);
+            setApproveModalError(null);
+          }
+        }}
+      >
+        <DialogContent className="border-zinc-800 bg-zinc-900 text-zinc-100 sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm">
+              <Sparkles className="h-4 w-4 text-emerald-400" />
+              Resolution Options · {approveModalTicket?.id} (
+              {approveModalTicket?.order_id})
+            </DialogTitle>
+            <DialogDescription className="text-xs text-zinc-400">
+              Choose the best resolution for{" "}
+              <strong className="text-zinc-200">
+                {approveModalTicket?.customer_name}
+              </strong>{" "}
+              (Original order: $
+              {approveModalTicket?.refund_amount.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+              ). Store Credit +10% retains revenue instantly.
+            </DialogDescription>
+          </DialogHeader>
+
+          {approveModalTicket && (
+            <form onSubmit={handleSubmitApproveModal} className="space-y-3 pt-1 text-xs">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResolutionType("FULL_REFUND");
+                    setApproveModalError(null);
+                  }}
+                  className={`cursor-pointer rounded-xl border p-3 text-left transition-colors ${
+                    resolutionType === "FULL_REFUND"
+                      ? "border-emerald-400 bg-emerald-500/15 text-emerald-100"
+                      : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600"
+                  }`}
+                >
+                  <div className="font-semibold">Full Refund</div>
+                  <div className="mt-1 font-mono text-sm font-bold text-emerald-300">
+                    $
+                    {approveModalTicket.refund_amount.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </div>
+                  <div className="mt-1 text-[10px] text-zinc-400">
+                    Standard cash/payout flow
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResolutionType("PARTIAL_REFUND");
+                    setApproveModalError(null);
+                  }}
+                  className={`cursor-pointer rounded-xl border p-3 text-left transition-colors ${
+                    resolutionType === "PARTIAL_REFUND"
+                      ? "border-sky-400 bg-sky-500/15 text-sky-100"
+                      : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600"
+                  }`}
+                >
+                  <div className="font-semibold">Partial Refund</div>
+                  <div className="mt-1 font-mono text-sm font-bold text-sky-300">
+                    Custom $
+                  </div>
+                  <div className="mt-1 text-[10px] text-zinc-400">
+                    Keep item · partial credit
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResolutionType("STORE_CREDIT_BONUS");
+                    setApproveModalError(null);
+                  }}
+                  className={`cursor-pointer rounded-xl border p-3 text-left transition-colors ${
+                    resolutionType === "STORE_CREDIT_BONUS"
+                      ? "border-amber-400 bg-amber-500/15 text-amber-100"
+                      : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600"
+                  }`}
+                >
+                  <div className="flex items-center gap-1 font-semibold">
+                    <Gift className="h-3.5 w-3.5 text-amber-300" />
+                    Credit +10%
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-bold text-amber-300">
+                    $
+                    {(approveModalTicket.refund_amount * 1.1).toLocaleString(
+                      undefined,
+                      {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      }
+                    )}
+                  </div>
+                  <div className="mt-1 text-[10px] text-zinc-400">
+                    Retains 100% revenue
+                  </div>
+                </button>
+              </div>
+
+              {resolutionType === "PARTIAL_REFUND" && (
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">
+                    Partial Refund Amount (USD · Max $
+                    {Math.min(
+                      approveModalTicket.refund_amount,
+                      supervisor?.max_refund_limit ?? approveModalTicket.refund_amount
+                    ).toLocaleString()}
+                    )
+                  </label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    max={approveModalTicket.refund_amount}
+                    required
+                    value={partialAmountInput}
+                    onChange={(e) => setPartialAmountInput(e.target.value)}
+                    placeholder="e.g. 95.00"
+                    className="border-zinc-700 bg-zinc-950 font-mono text-xs text-zinc-100"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">
+                  Customer-Facing Resolution Note (Optional)
+                </label>
+                <Input
+                  value={resolutionNoteInput}
+                  onChange={(e) => setResolutionNoteInput(e.target.value)}
+                  placeholder={
+                    resolutionType === "PARTIAL_REFUND"
+                      ? "e.g. Minor cosmetic scratch adjustment — keep the item!"
+                      : resolutionType === "STORE_CREDIT_BONUS"
+                      ? "e.g. +10% VIP loyalty bonus credit issued immediately!"
+                      : "e.g. Verified damage photo, approved full refund."
+                  }
+                  className="border-zinc-700 bg-zinc-950 text-xs text-zinc-100"
+                />
+              </div>
+
+              {approveModalError && (
+                <div className="flex items-center gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-2 text-xs text-red-300">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{approveModalError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setApproveModalTicket(null)}
+                  className="border-zinc-700 bg-zinc-950 text-xs text-zinc-300"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={busyTicketId === approveModalTicket.id}
+                  className="bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500"
+                >
+                  {busyTicketId === approveModalTicket.id
+                    ? "Approving..."
+                    : resolutionType === "STORE_CREDIT_BONUS"
+                    ? "Issue Store Credit (+10%)"
+                    : resolutionType === "PARTIAL_REFUND"
+                    ? "Approve Partial Refund"
+                    : "Approve Full Refund"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Structured Reject Reason Modal */}
+      <Dialog
+        open={Boolean(rejectModalTicket)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRejectModalTicket(null);
+            setRejectModalError(null);
+          }
+        }}
+      >
+        <DialogContent className="border-zinc-800 bg-zinc-900 text-zinc-100 sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm text-red-300">
+              <XCircle className="h-4 w-4 text-red-400" />
+              Select Decline Reason · {rejectModalTicket?.id}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-zinc-400">
+              This reason will be recorded in the Immutable Audit Trail and displayed politely in the customer&apos;s Declined Status Card.
+            </DialogDescription>
+          </DialogHeader>
+
+          {rejectModalTicket && (
+            <form onSubmit={handleSubmitRejectModal} className="space-y-2.5 pt-1 text-xs">
+              <div className="space-y-1.5">
+                {REJECT_REASON_OPTIONS.map((opt) => (
+                  <label
+                    key={opt}
+                    className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors ${
+                      selectedRejectReason === opt
+                        ? "border-red-500/60 bg-red-500/15 text-red-100"
+                        : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="rejectReason"
+                      value={opt}
+                      checked={selectedRejectReason === opt}
+                      onChange={() => {
+                        setSelectedRejectReason(opt);
+                        setRejectModalError(null);
+                      }}
+                      className="accent-red-500"
+                    />
+                    <span>{opt}</span>
+                  </label>
+                ))}
+              </div>
+
+              {selectedRejectReason === "Other (Custom reason)" && (
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">
+                    Custom Reason (Required)
+                  </label>
+                  <Input
+                    required
+                    value={customRejectReason}
+                    onChange={(e) => setCustomRejectReason(e.target.value)}
+                    placeholder="Explain clearly why this refund cannot be approved..."
+                    className="border-zinc-700 bg-zinc-950 text-xs text-zinc-100"
+                  />
+                </div>
+              )}
+
+              {rejectModalError && (
+                <div className="flex items-center gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-2 text-xs text-red-300">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{rejectModalError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRejectModalTicket(null)}
+                  className="border-zinc-700 bg-zinc-950 text-xs text-zinc-300"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={busyTicketId === rejectModalTicket.id}
+                  className="bg-red-600 text-xs font-semibold text-white hover:bg-red-500"
+                >
+                  {busyTicketId === rejectModalTicket.id
+                    ? "Declining..."
+                    : "Confirm Decline"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* 3rd Action Modal: Request More Info (AWAITING_CUSTOMER) */}
+      <Dialog
+        open={Boolean(infoModalTicket)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setInfoModalTicket(null);
+            setInfoModalError(null);
+          }
+        }}
+      >
+        <DialogContent className="border-zinc-800 bg-zinc-900 text-zinc-100 sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm text-amber-200">
+              <MessageSquareMore className="h-4 w-4 text-amber-300" />
+              Request More Info · {infoModalTicket?.id}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-zinc-400">
+              Moves this ticket to <strong className="text-amber-200">AWAITING_CUSTOMER</strong> and sends a structured Action-Required card directly to the customer&apos;s chat.
+            </DialogDescription>
+          </DialogHeader>
+
+          {infoModalTicket && (
+            <form onSubmit={handleSubmitRequestInfo} className="space-y-3 pt-1 text-xs">
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-zinc-400">
+                  1-Click Templates
+                </div>
+                {REQUEST_INFO_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl}
+                    type="button"
+                    onClick={() => {
+                      setInfoMessageInput(tpl);
+                      setInfoModalError(null);
+                    }}
+                    className={`block w-full cursor-pointer rounded-lg border px-3 py-2 text-left text-[11px] transition-colors ${
+                      infoMessageInput === tpl
+                        ? "border-amber-400/60 bg-amber-500/15 text-amber-100"
+                        : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700"
+                    }`}
+                  >
+                    {tpl}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">
+                  Message to Customer
+                </label>
+                <Input
+                  required
+                  value={infoMessageInput}
+                  onChange={(e) => setInfoMessageInput(e.target.value)}
+                  placeholder="Write what additional photo or detail is needed..."
+                  className="border-zinc-700 bg-zinc-950 text-xs text-zinc-100"
+                />
+              </div>
+
+              {infoModalError && (
+                <div className="flex items-center gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-2 text-xs text-red-300">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{infoModalError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setInfoModalTicket(null)}
+                  className="border-zinc-700 bg-zinc-950 text-xs text-zinc-300"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={busyTicketId === infoModalTicket.id}
+                  className="bg-amber-500 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                >
+                  {busyTicketId === infoModalTicket.id
+                    ? "Sending..."
+                    : "Send Info Request"}
+                </Button>
+              </div>
+            </form>
           )}
         </DialogContent>
       </Dialog>
@@ -1042,7 +1840,11 @@ export default function SupervisorDashboardPage() {
                 <div className="flex justify-between">
                   <span className="text-zinc-400">Refund Amount:</span>
                   <span className="font-mono font-bold text-emerald-300">
-                    ${confirmPaidAction.ticket.refund_amount.toLocaleString(undefined, {
+                    $
+                    {(
+                      confirmPaidAction.ticket.resolution_amount ||
+                      confirmPaidAction.ticket.refund_amount
+                    ).toLocaleString(undefined, {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })}

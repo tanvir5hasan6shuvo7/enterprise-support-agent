@@ -225,3 +225,115 @@ def test_soft_lock_auto_expires_after_15_minutes(tmp_path, monkeypatch):
         f"/api/supervisor/tickets/{tid}/claim",
         headers={"Authorization": f"Bearer {sarah_token}"},
     ).status_code == 409
+
+
+def test_gorgias_loop_resolutions_reject_reason_and_request_info(tmp_path, monkeypatch):
+    client = _make_client(tmp_path, monkeypatch)
+
+    sarah_token = client.post("/api/auth/demo-login", json={"supervisor_id": "SUP-01"}).json()["access_token"]
+    marcus_token = client.post("/api/auth/demo-login", json={"supervisor_id": "SUP-02"}).json()["access_token"]
+    sarah_hdr = {"Authorization": f"Bearer {sarah_token}"}
+    marcus_hdr = {"Authorization": f"Bearer {marcus_token}"}
+
+    # 1. Pre-seeded pending tickets include hydrated order_snapshot
+    r_list = client.get("/api/supervisor/tickets?status=PENDING", headers=sarah_hdr)
+    assert r_list.status_code == 200
+    assert len(r_list.json()["tickets"]) >= 1
+    first_snap = r_list.json()["tickets"][0]["order_snapshot"]
+    assert first_snap["product_title"]
+    assert first_snap["product_image_url"].startswith("/samples/")
+    assert isinstance(first_snap["pre_checks"], list)
+
+    # 2. Request Info -> AWAITING_CUSTOMER -> Customer Reply -> back to PENDING
+    t_info = create_approval_ticket(
+        thread_id="thread-info-flow",
+        order_id="ORD-9961",
+        customer_id="CUST-101",
+        customer_name="Info Buyer",
+        refund_amount=200.0,
+        reason="Cracked lid",
+        ai_summary="Needs clearer photo",
+        payment_method="COD",
+    )
+    r_req = client.post(
+        f"/api/supervisor/tickets/{t_info['id']}/request-info",
+        headers=sarah_hdr,
+        json={"message": "Please upload a clearer photo of the damaged area."},
+    )
+    assert r_req.status_code == 200
+    assert r_req.json()["ticket"]["status"] == "AWAITING_CUSTOMER"
+
+    r_reply = client.post(
+        "/api/chat/customer-reply-info",
+        json={
+            "ticket_id": t_info["id"],
+            "message": "Here is the clearer photo, my SSN is 123-45-6789",
+            "evidence_urls": [{"type": "image", "url": "/samples/broken-item-proof.svg", "label": "Clearer Photo"}],
+        },
+    )
+    assert r_reply.status_code == 200
+    assert r_reply.json()["ticket"]["status"] == "AWAITING_CUSTOMER"
+    assert r_reply.json()["ticket"]["info_request_message"] == ""
+    assert "123-45-6789" not in r_reply.json()["ticket"]["reason"]
+
+    # 3. Store Credit (+10% Bonus): $200 -> $220 STORE_CREDIT_ISSUED
+    r_credit = client.post(
+        f"/api/supervisor/tickets/{t_info['id']}/decide",
+        headers=sarah_hdr,
+        json={
+            "approved": True,
+            "resolution_type": "STORE_CREDIT_BONUS",
+            "note": "VIP +10% credit bonus",
+        },
+    )
+    assert r_credit.status_code == 200
+    assert r_credit.json()["ticket"]["resolution_type"] == "STORE_CREDIT_BONUS"
+    assert r_credit.json()["ticket"]["resolution_amount"] == 220.0
+    assert r_credit.json()["ticket"]["payout_status"] == "STORE_CREDIT_ISSUED"
+
+    # 4. Partial Refund ($300 on $1,240 order) + Structured Reject Reason
+    t_part = create_approval_ticket(
+        thread_id="thread-partial-flow",
+        order_id="ORD-9962",
+        customer_id="CUST-102",
+        customer_name="Partial Buyer",
+        refund_amount=1240.0,
+        reason="Minor scratch on steel housing",
+        ai_summary="Eligible for partial adjustment",
+        payment_method="B2B_BANK",
+    )
+    r_part = client.post(
+        f"/api/supervisor/tickets/{t_part['id']}/decide",
+        headers=marcus_hdr,
+        json={
+            "approved": True,
+            "resolution_type": "PARTIAL_REFUND",
+            "resolution_amount": 300.0,
+            "note": "Cosmetic scratch adjustment",
+        },
+    )
+    assert r_part.status_code == 200
+    assert r_part.json()["ticket"]["resolution_amount"] == 300.0
+    assert r_part.json()["ticket"]["payout_status"] == "AWAITING_PAYOUT"
+
+    t_rej = create_approval_ticket(
+        thread_id="thread-reject-flow",
+        order_id="ORD-9963",
+        customer_id="CUST-103",
+        customer_name="Reject Buyer",
+        refund_amount=185.0,
+        reason="Changed mind after 45 days",
+        ai_summary="Outside 30-day window",
+    )
+    r_rej = client.post(
+        f"/api/supervisor/tickets/{t_rej['id']}/decide",
+        headers=sarah_hdr,
+        json={
+            "approved": False,
+            "reject_reason": "Outside 30-day return/refund window",
+            "note": "Delivered 45 days ago",
+        },
+    )
+    assert r_rej.status_code == 200
+    assert r_rej.json()["ticket"]["status"] == "REJECTED"
+    assert r_rej.json()["ticket"]["reject_reason"] == "Outside 30-day return/refund window"

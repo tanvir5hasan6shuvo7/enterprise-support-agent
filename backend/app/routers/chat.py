@@ -40,6 +40,7 @@ from app.services.refunds import extract_all_order_ids, extract_order_id, is_alr
 from app.services.supervisors import (
     create_approval_ticket,
     get_approved_cod_ticket_for_thread,
+    get_latest_ticket_for_thread,
 )
 
 logger = logging.getLogger(__name__)
@@ -694,13 +695,42 @@ async def chat_stream_endpoint(
 @router.get("/chat/status/{thread_id}", tags=["Support Agent"])
 def get_thread_status(thread_id: str, request: Request) -> dict[str, Any]:
     """Read-only status check so a locked customer session updates automatically once a supervisor resolves it."""
+    latest_ticket = get_latest_ticket_for_thread(thread_id)
+    if latest_ticket and latest_ticket.get("status") == "AWAITING_CUSTOMER":
+        info_msg = (latest_ticket.get("info_request_message") or "").strip()
+        if info_msg:
+            return {
+                "thread_id": thread_id,
+                "status": "awaiting_customer",
+                "ticket_id": latest_ticket["id"],
+                "order_id": latest_ticket["order_id"],
+                "refund_amount": latest_ticket["refund_amount"],
+                "info_request_message": info_msg,
+            }
+        # Customer already replied — stay in pending_approval while supervisor reviews in AWAITING INFO tab
+        return {
+            "thread_id": thread_id,
+            "status": "pending_approval",
+            "ticket_id": latest_ticket["id"],
+        }
+    if latest_ticket and latest_ticket.get("status") == "PENDING":
+        return {
+            "thread_id": thread_id,
+            "status": "pending_approval",
+            "ticket_id": latest_ticket["id"],
+        }
+
     item = get_hitl_queue_store().get_item(thread_id)
     if item is None:
         return {"thread_id": thread_id, "status": "unknown"}
 
     queue_status = item.get("status", "pending_approval")
     if queue_status == "pending_approval":
-        return {"thread_id": thread_id, "status": "pending_approval"}
+        return {
+            "thread_id": thread_id,
+            "status": "pending_approval",
+            "ticket_id": latest_ticket["id"] if latest_ticket else None,
+        }
 
     graph = getattr(request.app.state, "graph", None)
     final_response = ""
@@ -722,6 +752,11 @@ def get_thread_status(thread_id: str, request: Request) -> dict[str, Any]:
         else None
     )
     needs_cod_payout = bool(cod_ticket and not cod_ticket.get("payout_preference"))
+    payout_amt = (
+        (cod_ticket.get("resolution_amount") or cod_ticket["refund_amount"])
+        if needs_cod_payout and cod_ticket
+        else None
+    )
     return {
         "thread_id": thread_id,
         "status": "rejected" if queue_status == "rejected" else "completed",
@@ -729,8 +764,16 @@ def get_thread_status(thread_id: str, request: Request) -> dict[str, Any]:
         "citations": citations,
         "retrieved_sources": retrieved_sources,
         "reviewer_note": item.get("reviewer_note", ""),
-        "cod_payout_ticket_id": cod_ticket["id"] if needs_cod_payout else None,
-        "cod_payout_amount": cod_ticket["refund_amount"] if needs_cod_payout else None,
+        "ticket_id": latest_ticket["id"] if latest_ticket else None,
+        "order_id": latest_ticket["order_id"] if latest_ticket else None,
+        "refund_amount": latest_ticket["refund_amount"] if latest_ticket else None,
+        "resolution_type": latest_ticket.get("resolution_type", "") if latest_ticket else "",
+        "resolution_amount": latest_ticket.get("resolution_amount", 0.0) if latest_ticket else 0.0,
+        "reject_reason": latest_ticket.get("reject_reason", "") if latest_ticket else "",
+        "supervisor_note": (latest_ticket.get("supervisor_note") or "") if latest_ticket else "",
+        "handled_by_name": latest_ticket.get("handled_by_name") if latest_ticket else None,
+        "cod_payout_ticket_id": cod_ticket["id"] if needs_cod_payout and cod_ticket else None,
+        "cod_payout_amount": payout_amt,
     }
 
 
