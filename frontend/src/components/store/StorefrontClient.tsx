@@ -11,7 +11,6 @@ import {
   Clock,
   ExternalLink,
   Film,
-  Gift,
   Loader2,
   MessageSquareMore,
   Package,
@@ -23,7 +22,6 @@ import {
   Sparkles,
   User,
   X,
-  XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -294,9 +292,7 @@ export function StorefrontClient() {
   >(null);
   const [statusCard, setStatusCard] = useState<CustomerStatusCard | null>(null);
   const [infoReplyText, setInfoReplyText] = useState("");
-  const [infoReplyProof, setInfoReplyProof] = useState<EvidenceItem | null>(
-    null
-  );
+  const [infoReplyProofs, setInfoReplyProofs] = useState<EvidenceItem[]>([]);
   const [infoReplyUploading, setInfoReplyUploading] = useState(false);
   const [infoReplySubmitting, setInfoReplySubmitting] = useState(false);
   const [infoReplyValidationErr, setInfoReplyValidationErr] = useState<
@@ -583,13 +579,17 @@ export function StorefrontClient() {
   }, [awaitingPayoutTicketId]);
 
   async function handleReplyFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     setError(null);
     setInfoReplyUploading(true);
     try {
-      const uploaded = await uploadCustomerEvidence(file);
-      setInfoReplyProof(uploaded);
+      const uploadedItems: EvidenceItem[] = [];
+      for (const file of files) {
+        const uploaded = await uploadCustomerEvidence(file);
+        uploadedItems.push(uploaded);
+      }
+      setInfoReplyProofs((prev) => [...prev, ...uploadedItems]);
       setInfoReplyValidationErr(null);
     } catch (err) {
       setError(
@@ -614,13 +614,13 @@ export function StorefrontClient() {
       /(photo|picture|image|video|label|barcode|serial|proof|clip)/i.test(
         promptLower
       );
-    if (requiresMediaProof && !infoReplyProof) {
+    if (requiresMediaProof && infoReplyProofs.length === 0) {
       setInfoReplyValidationErr(
         "Please upload or attach the requested photo/video proof before sending."
       );
       return;
     }
-    if (!infoReplyProof && infoReplyText.trim().length < 3) {
+    if (infoReplyProofs.length === 0 && infoReplyText.trim().length < 3) {
       setInfoReplyValidationErr(
         "Please attach a photo/video proof or write a brief response before sending."
       );
@@ -633,12 +633,14 @@ export function StorefrontClient() {
         ticketId: statusCard.ticketId,
         message:
           infoReplyText.trim() ||
-          `Attached requested proof: ${infoReplyProof?.label || "Proof file"}.`,
-        evidenceUrls: infoReplyProof ? [infoReplyProof] : [],
+          `Attached ${infoReplyProofs.length} requested proof file(s): ${infoReplyProofs
+            .map((p) => p.label || "Proof")
+            .join(", ")}.`,
+        evidenceUrls: infoReplyProofs,
       });
       setStatusCard(null);
       setInfoReplyText("");
-      setInfoReplyProof(null);
+      setInfoReplyProofs([]);
       setInfoReplyValidationErr(null);
       setMessages((prev) => [
         ...prev,
@@ -1180,6 +1182,7 @@ export function StorefrontClient() {
                 <input
                   ref={replyFileInputRef}
                   type="file"
+                  multiple
                   accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm"
                   onChange={handleReplyFileUpload}
                   className="hidden"
@@ -1216,26 +1219,61 @@ export function StorefrontClient() {
                         <Paperclip className="h-3.5 w-3.5 text-amber-300" />
                         {infoReplyUploading
                           ? "Uploading..."
-                          : "Upload Photo / Video"}
+                          : "Upload Photo / Video (Multi)"}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setInfoReplyProof(SAMPLE_PROOFS[0]);
-                          setInfoReplyValidationErr(null);
-                        }}
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
-                          infoReplyProof
-                            ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                            : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-amber-400"
-                        }`}
-                      >
-                        <Camera className="h-3.5 w-3.5" />
-                        {infoReplyProof
-                          ? `✓ ${infoReplyProof.label || "Proof Attached"}`
-                          : "Attach Sample Proof"}
-                      </button>
+                      {SAMPLE_PROOFS.map((sp) => {
+                        const already = infoReplyProofs.some(
+                          (p) => p.url === sp.url
+                        );
+                        return (
+                          <button
+                            key={sp.url}
+                            type="button"
+                            onClick={() => {
+                              if (!already) {
+                                setInfoReplyProofs((prev) => [...prev, sp]);
+                              }
+                              setInfoReplyValidationErr(null);
+                            }}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                              already
+                                ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                                : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-amber-400"
+                            }`}
+                          >
+                            {sp.type === "video" ? (
+                              <Film className="h-3.5 w-3.5" />
+                            ) : (
+                              <Camera className="h-3.5 w-3.5" />
+                            )}
+                            {already ? `✓ ${sp.label}` : `+ ${sp.label}`}
+                          </button>
+                        );
+                      })}
                     </div>
+                    {infoReplyProofs.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {infoReplyProofs.map((proof, idx) => (
+                          <span
+                            key={`${proof.url}-${idx}`}
+                            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] text-emerald-200"
+                          >
+                            {proof.label || `File #${idx + 1}`}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInfoReplyProofs((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              className="cursor-pointer hover:text-white"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {infoReplyValidationErr && (
                       <div className="flex items-center gap-1.5 rounded-md border border-red-500/45 bg-red-500/15 px-2.5 py-1.5 text-[11px] text-red-200">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-300" />
@@ -1264,129 +1302,6 @@ export function StorefrontClient() {
                       </Button>
                     </div>
                   </form>
-                )}
-
-                {statusCard && statusCard.kind === "rejected" && (
-                  <form
-                    onSubmit={handleSubmitInfoReply}
-                    className="space-y-2.5 rounded-xl border border-red-500/45 bg-red-500/10 p-3.5 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 font-semibold text-red-200">
-                        <XCircle className="h-4 w-4 text-red-400" />
-                        Refund Request Declined
-                        {statusCard.orderId ? ` · ${statusCard.orderId}` : ""}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setStatusCard(null)}
-                        className="cursor-pointer rounded p-0.5 text-red-300/70 hover:bg-red-500/20 hover:text-red-200"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <div className="rounded-lg border border-red-500/25 bg-zinc-950/75 p-2.5 text-red-100">
-                      <span className="font-semibold text-red-300">
-                        Reason:
-                      </span>{" "}
-                      {statusCard.rejectReason}
-                    </div>
-                    <p className="text-[11px] text-zinc-300">
-                      Need a re-review? Upload clearer photo/video proof below — it goes directly to the Supervisor Console (bypasses the AI chat).
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={infoReplyUploading}
-                        onClick={() => replyFileInputRef.current?.click()}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-red-400"
-                      >
-                        <Paperclip className="h-3.5 w-3.5 text-red-300" />
-                        {infoReplyUploading
-                          ? "Uploading..."
-                          : "Upload Clearer Photo / Video"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setInfoReplyProof(SAMPLE_PROOFS[0])}
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
-                          infoReplyProof
-                            ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                            : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-red-400"
-                        }`}
-                      >
-                        <Camera className="h-3.5 w-3.5" />
-                        {infoReplyProof
-                          ? `✓ ${infoReplyProof.label || "Proof Attached"}`
-                          : "Attach Sample Proof"}
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Input
-                        value={infoReplyText}
-                        onChange={(e) => setInfoReplyText(e.target.value)}
-                        placeholder="Optional note for supervisor re-review..."
-                        className="h-8 flex-1 border-zinc-700 bg-zinc-950 text-xs text-zinc-100"
-                      />
-                      <Button
-                        type="submit"
-                        size="sm"
-                        disabled={infoReplySubmitting || infoReplyUploading}
-                        className="h-8 bg-red-600 text-xs font-semibold text-white hover:bg-red-500"
-                      >
-                        {infoReplySubmitting
-                          ? "Resubmitting..."
-                          : "Resubmit for Re-Review"}
-                      </Button>
-                    </div>
-                  </form>
-                )}
-
-                {statusCard && statusCard.kind === "approved" && (
-                  <div className="space-y-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/10 p-3.5 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 font-semibold text-emerald-200">
-                        {statusCard.resolutionType === "STORE_CREDIT_BONUS" ? (
-                          <Gift className="h-4 w-4 text-amber-300" />
-                        ) : (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                        )}
-                        {statusCard.resolutionType === "STORE_CREDIT_BONUS"
-                          ? `Store Credit (+10% Bonus) Issued · $${Number(
-                              statusCard.resolutionAmount || 0
-                            ).toFixed(2)}`
-                          : statusCard.resolutionType === "PARTIAL_REFUND"
-                          ? `Partial Refund Approved · $${Number(
-                              statusCard.resolutionAmount || 0
-                            ).toFixed(2)}`
-                          : `Refund Approved${
-                              statusCard.resolutionAmount
-                                ? ` · $${Number(
-                                    statusCard.resolutionAmount
-                                  ).toFixed(2)}`
-                                : ""
-                            }`}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setStatusCard(null)}
-                        className="cursor-pointer rounded p-0.5 text-emerald-300/70 hover:bg-emerald-500/20 hover:text-emerald-200"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    {statusCard.supervisorNote && (
-                      <p className="text-[11px] text-emerald-100/90">
-                        Supervisor Note: &ldquo;{statusCard.supervisorNote}&rdquo;
-                      </p>
-                    )}
-                    {statusCard.handledByName && (
-                      <p className="text-[10px] text-emerald-300/80">
-                        Approved by {statusCard.handledByName}
-                        {statusCard.orderId ? ` · ${statusCard.orderId}` : ""}
-                      </p>
-                    )}
-                  </div>
                 )}
 
                 {pendingInterrupt &&

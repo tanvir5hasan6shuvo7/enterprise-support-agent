@@ -66,11 +66,17 @@ const REJECT_REASON_OPTIONS = [
 ] as const;
 
 const REQUEST_INFO_TEMPLATES = [
-  "Please upload a clearer photo of the damaged area in good lighting.",
-  "Please include the shipping label and packing slip in the photo.",
-  "Please share a short 5–10 second video showing the defect clearly.",
-  "Please upload a photo of the product serial number / barcode on the box or base.",
+  "Clearer photo of the damaged area in good lighting",
+  "Photo of the shipping label and packing slip",
+  "Short 5–10 second video showing the defect clearly",
+  "Photo of the product serial number / barcode on the box or base",
 ] as const;
+
+function composeInfoRequestMessage(items: string[]): string {
+  if (items.length === 0) return "";
+  if (items.length === 1) return `Please provide: ${items[0]}.`;
+  return `Please provide: ${items.map((item, i) => `(${i + 1}) ${item}`).join("; ")}.`;
+}
 
 export default function SupervisorDashboardPage() {
   const router = useRouter();
@@ -127,8 +133,11 @@ export default function SupervisorDashboardPage() {
   const [infoModalTicket, setInfoModalTicket] = useState<ApprovalTicket | null>(
     null
   );
+  const [selectedInfoItems, setSelectedInfoItems] = useState<string[]>([
+    REQUEST_INFO_TEMPLATES[0],
+  ]);
   const [infoMessageInput, setInfoMessageInput] = useState<string>(
-    REQUEST_INFO_TEMPLATES[0]
+    composeInfoRequestMessage([REQUEST_INFO_TEMPLATES[0]])
   );
   const [infoModalError, setInfoModalError] = useState<string | null>(null);
 
@@ -304,7 +313,9 @@ export default function SupervisorDashboardPage() {
       setRejectModalError(null);
       setRejectModalTicket(ticket);
     } else {
-      setInfoMessageInput(REQUEST_INFO_TEMPLATES[0]);
+      const defaults = [REQUEST_INFO_TEMPLATES[0]];
+      setSelectedInfoItems(defaults);
+      setInfoMessageInput(composeInfoRequestMessage(defaults));
       setInfoModalError(null);
       setInfoModalTicket(ticket);
     }
@@ -1651,26 +1662,40 @@ export default function SupervisorDashboardPage() {
           {infoModalTicket && (
             <form onSubmit={handleSubmitRequestInfo} className="space-y-3 pt-1 text-xs">
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-zinc-400">
-                  1-Click Templates
+                <div className="flex items-center justify-between text-[11px] font-medium text-zinc-400">
+                  <span>Select 1 or More Proof Items (Multi-Select)</span>
+                  <span className="font-mono text-[10px] text-amber-300">
+                    {selectedInfoItems.length} selected
+                  </span>
                 </div>
-                {REQUEST_INFO_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl}
-                    type="button"
-                    onClick={() => {
-                      setInfoMessageInput(tpl);
-                      setInfoModalError(null);
-                    }}
-                    className={`block w-full cursor-pointer rounded-lg border px-3 py-2 text-left text-[11px] transition-colors ${
-                      infoMessageInput === tpl
-                        ? "border-amber-400/60 bg-amber-500/15 text-amber-100"
-                        : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700"
-                    }`}
-                  >
-                    {tpl}
-                  </button>
-                ))}
+                {REQUEST_INFO_TEMPLATES.map((tpl) => {
+                  const checked = selectedInfoItems.includes(tpl);
+                  return (
+                    <label
+                      key={tpl}
+                      className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-[11px] transition-colors ${
+                        checked
+                          ? "border-amber-400/60 bg-amber-500/15 text-amber-100"
+                          : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          const next = checked
+                            ? selectedInfoItems.filter((x) => x !== tpl)
+                            : [...selectedInfoItems, tpl];
+                          setSelectedInfoItems(next);
+                          setInfoMessageInput(composeInfoRequestMessage(next));
+                          setInfoModalError(null);
+                        }}
+                        className="accent-amber-500"
+                      />
+                      <span>{tpl}</span>
+                    </label>
+                  );
+                })}
               </div>
 
               <div>
