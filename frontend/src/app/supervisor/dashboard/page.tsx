@@ -1280,7 +1280,7 @@ export default function SupervisorDashboardPage() {
         }}
       >
         <DialogContent className="border-zinc-800 bg-zinc-950 text-zinc-100 sm:max-w-4xl">
-          <DialogHeader>
+          <DialogHeader className="pr-8">
             <DialogTitle className="flex items-center gap-2 text-sm">
               <Eye className="h-4 w-4 text-emerald-400" />
               Side-by-Side Fraud Verification · {lightboxMedia?.orderId}
@@ -1290,60 +1290,75 @@ export default function SupervisorDashboardPage() {
             </DialogDescription>
           </DialogHeader>
           {lightboxMedia && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-300">
-                  <span>Official Shopify Product SKU</span>
-                  <Badge
-                    variant="outline"
-                    className="border-zinc-700 text-[10px] text-zinc-400"
-                  >
-                    Catalog Reference
-                  </Badge>
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-300">
+                    <span>Official Shopify Product SKU</span>
+                    <Badge
+                      variant="outline"
+                      className="border-zinc-700 text-[10px] text-zinc-400"
+                    >
+                      Catalog Reference
+                    </Badge>
+                  </div>
+                  <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={resolveMediaUrl(lightboxMedia.officialImageUrl)}
+                      alt={lightboxMedia.productTitle}
+                      className="h-44 w-full object-contain sm:h-[300px]"
+                    />
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    {lightboxMedia.productTitle}
+                  </p>
                 </div>
-                <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={resolveMediaUrl(lightboxMedia.officialImageUrl)}
-                    alt={lightboxMedia.productTitle}
-                    className="h-[300px] w-full object-contain"
-                  />
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
+                    <span>Customer Uploaded Proof</span>
+                    <Badge
+                      variant="outline"
+                      className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-300"
+                    >
+                      Submitted Evidence
+                    </Badge>
+                  </div>
+                  <div className="overflow-hidden rounded-xl border border-emerald-500/35 bg-zinc-900 p-2">
+                    {lightboxMedia.item.type === "video" &&
+                    !lightboxMedia.item.url.endsWith(".svg") ? (
+                      <video
+                        src={resolveMediaUrl(lightboxMedia.item.url)}
+                        controls
+                        className="h-44 w-full sm:h-[300px]"
+                      />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={resolveMediaUrl(lightboxMedia.item.url)}
+                        alt={lightboxMedia.item.label || "Customer evidence"}
+                        className="h-44 w-full object-contain sm:h-[300px]"
+                      />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    {lightboxMedia.item.label || "Customer attachment"}
+                  </p>
                 </div>
-                <p className="text-[11px] text-zinc-400">
-                  {lightboxMedia.productTitle}
-                </p>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
-                  <span>Customer Uploaded Proof</span>
-                  <Badge
-                    variant="outline"
-                    className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-300"
-                  >
-                    Submitted Evidence
-                  </Badge>
-                </div>
-                <div className="overflow-hidden rounded-xl border border-emerald-500/35 bg-zinc-900 p-2">
-                  {lightboxMedia.item.type === "video" &&
-                  !lightboxMedia.item.url.endsWith(".svg") ? (
-                    <video
-                      src={resolveMediaUrl(lightboxMedia.item.url)}
-                      controls
-                      className="h-[300px] w-full"
-                    />
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={resolveMediaUrl(lightboxMedia.item.url)}
-                      alt={lightboxMedia.item.label || "Customer evidence"}
-                      className="h-[300px] w-full object-contain"
-                    />
-                  )}
-                </div>
-                <p className="text-[11px] text-zinc-400">
-                  {lightboxMedia.item.label || "Customer attachment"}
-                </p>
+              <div className="flex justify-end border-t border-zinc-800 pt-2.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setLightboxMedia(null)}
+                  className="h-8 border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800"
+                >
+                  <X className="mr-1.5 h-3.5 w-3.5" />
+                  Close Viewer
+                </Button>
               </div>
             </div>
           )}
