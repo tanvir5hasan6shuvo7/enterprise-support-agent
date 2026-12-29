@@ -614,7 +614,12 @@ async def request_info_supervisor_ticket(
 @router.post("/chat/customer-reply-info", tags=["Customer Media"])
 async def customer_reply_info(req: CustomerReplyInfoRequest) -> dict[str, Any]:
     """Allow a customer to respond to an AWAITING_CUSTOMER info request (PII-redacted before DB storage)."""
-    clean_msg = redact_sensitive_info(req.message or "")
+    clean_msg = redact_sensitive_info(req.message or "").strip()
+    if not clean_msg and not req.evidence_urls:
+        raise HTTPException(
+            status_code=400,
+            detail="Please attach a photo/video proof or enter a response before submitting.",
+        )
     ticket, err = submit_customer_info_reply(
         ticket_id=req.ticket_id,
         message=clean_msg,

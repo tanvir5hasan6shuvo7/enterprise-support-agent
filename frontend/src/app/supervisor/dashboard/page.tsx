@@ -69,6 +69,7 @@ const REQUEST_INFO_TEMPLATES = [
   "Please upload a clearer photo of the damaged area in good lighting.",
   "Please include the shipping label and packing slip in the photo.",
   "Please share a short 5–10 second video showing the defect clearly.",
+  "Please upload a photo of the product serial number / barcode on the box or base.",
 ] as const;
 
 export default function SupervisorDashboardPage() {

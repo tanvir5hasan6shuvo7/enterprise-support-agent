@@ -299,6 +299,9 @@ export function StorefrontClient() {
   );
   const [infoReplyUploading, setInfoReplyUploading] = useState(false);
   const [infoReplySubmitting, setInfoReplySubmitting] = useState(false);
+  const [infoReplyValidationErr, setInfoReplyValidationErr] = useState<
+    string | null
+  >(null);
   const replyFileInputRef = useRef<HTMLInputElement | null>(null);
   const [codMethod, setCodMethod] = useState<
     "" | "STORE_CREDIT" | "BANK_TRANSFER" | "STRIPE_PAYOUT" | "PAYPAL"
@@ -587,6 +590,7 @@ export function StorefrontClient() {
     try {
       const uploaded = await uploadCustomerEvidence(file);
       setInfoReplyProof(uploaded);
+      setInfoReplyValidationErr(null);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not upload proof file."
@@ -603,18 +607,39 @@ export function StorefrontClient() {
       return;
     }
     setError(null);
+    setInfoReplyValidationErr(null);
+
+    const promptLower = (statusCard.infoRequestMessage || "").toLowerCase();
+    const requiresMediaProof =
+      /(photo|picture|image|video|label|barcode|serial|proof|clip)/i.test(
+        promptLower
+      );
+    if (requiresMediaProof && !infoReplyProof) {
+      setInfoReplyValidationErr(
+        "Please upload or attach the requested photo/video proof before sending."
+      );
+      return;
+    }
+    if (!infoReplyProof && infoReplyText.trim().length < 3) {
+      setInfoReplyValidationErr(
+        "Please attach a photo/video proof or write a brief response before sending."
+      );
+      return;
+    }
+
     setInfoReplySubmitting(true);
     try {
       await submitCustomerInfoReply({
         ticketId: statusCard.ticketId,
         message:
           infoReplyText.trim() ||
-          "Uploaded clearer proof photo for supervisor review.",
+          `Attached requested proof: ${infoReplyProof?.label || "Proof file"}.`,
         evidenceUrls: infoReplyProof ? [infoReplyProof] : [],
       });
       setStatusCard(null);
       setInfoReplyText("");
       setInfoReplyProof(null);
+      setInfoReplyValidationErr(null);
       setMessages((prev) => [
         ...prev,
         {
@@ -1195,7 +1220,10 @@ export function StorefrontClient() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setInfoReplyProof(SAMPLE_PROOFS[0])}
+                        onClick={() => {
+                          setInfoReplyProof(SAMPLE_PROOFS[0]);
+                          setInfoReplyValidationErr(null);
+                        }}
                         className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
                           infoReplyProof
                             ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
@@ -1208,10 +1236,19 @@ export function StorefrontClient() {
                           : "Attach Sample Proof"}
                       </button>
                     </div>
+                    {infoReplyValidationErr && (
+                      <div className="flex items-center gap-1.5 rounded-md border border-red-500/45 bg-red-500/15 px-2.5 py-1.5 text-[11px] text-red-200">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-300" />
+                        <span>{infoReplyValidationErr}</span>
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-2">
                       <Input
                         value={infoReplyText}
-                        onChange={(e) => setInfoReplyText(e.target.value)}
+                        onChange={(e) => {
+                          setInfoReplyText(e.target.value);
+                          setInfoReplyValidationErr(null);
+                        }}
                         placeholder="Add a brief note for the supervisor..."
                         className="h-8 flex-1 border-zinc-700 bg-zinc-950 text-xs text-zinc-100"
                       />
