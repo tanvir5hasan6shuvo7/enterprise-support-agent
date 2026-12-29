@@ -722,14 +722,18 @@ export function StorefrontClient() {
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!file) return;
+    if (files.length === 0) return;
     setError(null);
     setUploading(true);
     try {
-      const uploaded = await uploadCustomerEvidence(file);
-      setAttachments((prev) => [...prev, uploaded]);
+      const uploadedItems: EvidenceItem[] = [];
+      for (const file of files) {
+        const uploaded = await uploadCustomerEvidence(file);
+        uploadedItems.push(uploaded);
+      }
+      setAttachments((prev) => [...prev, ...uploadedItems]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
@@ -1467,6 +1471,7 @@ export function StorefrontClient() {
                   <input
                     ref={fileInputRef}
                     type="file"
+                    multiple
                     accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"
                     onChange={handleFileUpload}
                     className="hidden"
