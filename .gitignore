@@ -20,6 +20,7 @@ dist/
 data/*.db
 data/*.sqlite*
 data/chroma_db/
+data/uploads/
 data/eval_report.json
 eval_report.json
 *.db-journal
