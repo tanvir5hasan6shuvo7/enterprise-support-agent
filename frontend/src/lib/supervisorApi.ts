@@ -259,6 +259,7 @@ export async function fetchCurrentSupervisor(): Promise<{
 export interface TicketCounts {
   PENDING: number;
   AWAITING_CUSTOMER: number;
+  AWAITING_REPLIED?: number;
   APPROVED: number;
   REJECTED: number;
   ALL: number;

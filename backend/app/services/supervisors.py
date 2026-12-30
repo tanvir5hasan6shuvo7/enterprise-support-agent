@@ -868,12 +868,27 @@ def get_ticket_by_id(ticket_id: str) -> dict[str, Any] | None:
 
 
 def get_ticket_counts() -> dict[str, int]:
-    """Return live counts across PENDING, AWAITING_CUSTOMER, APPROVED, REJECTED, and ALL tickets."""
-    counts = {"PENDING": 0, "AWAITING_CUSTOMER": 0, "APPROVED": 0, "REJECTED": 0, "ALL": 0}
+    """Return live counts across PENDING, AWAITING_CUSTOMER, APPROVED, REJECTED, ALL, and AWAITING_REPLIED."""
+    counts = {
+        "PENDING": 0,
+        "AWAITING_CUSTOMER": 0,
+        "AWAITING_REPLIED": 0,
+        "APPROVED": 0,
+        "REJECTED": 0,
+        "ALL": 0,
+    }
     with _connect() as conn:
         rows = conn.execute(
             "SELECT status, COUNT(*) AS c FROM approval_tickets GROUP BY status"
         ).fetchall()
+        replied_row = conn.execute(
+            """
+            SELECT COUNT(*) AS c
+            FROM approval_tickets
+            WHERE status = 'AWAITING_CUSTOMER'
+              AND COALESCE(TRIM(info_request_message), '') = ''
+            """
+        ).fetchone()
     total = 0
     for r in rows:
         st = str(r["status"] or "").upper()
@@ -881,6 +896,7 @@ def get_ticket_counts() -> dict[str, int]:
         total += c
         if st in counts:
             counts[st] = c
+    counts["AWAITING_REPLIED"] = int(replied_row["c"] or 0) if replied_row else 0
     counts["ALL"] = total
     return counts
 

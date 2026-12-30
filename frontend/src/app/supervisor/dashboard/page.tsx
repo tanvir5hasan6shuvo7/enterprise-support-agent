@@ -618,8 +618,11 @@ export default function SupervisorDashboardPage() {
                   ] as const
                 ).map(({ key: tab, label }) => {
                   const count = ticketCounts[tab] ?? 0;
+                  const awaitingReplied = ticketCounts.AWAITING_REPLIED ?? 0;
                   const alertPending =
                     tab === "PENDING" && statusFilter !== "PENDING" && count > 0;
+                  const alertAwaitingReplied =
+                    tab === "AWAITING_CUSTOMER" && awaitingReplied > 0;
                   return (
                     <button
                       key={tab}
@@ -631,6 +634,8 @@ export default function SupervisorDashboardPage() {
                       className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
                         statusFilter === tab
                           ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-xs hover:border-emerald-400 hover:bg-emerald-500/25"
+                          : alertAwaitingReplied
+                          ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
                           : alertPending
                           ? "border-amber-500/60 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
                           : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:bg-zinc-800 hover:text-zinc-100"
@@ -639,18 +644,26 @@ export default function SupervisorDashboardPage() {
                       {alertPending && (
                         <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
                       )}
+                      {alertAwaitingReplied && (
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+                      )}
                       <span>{label}</span>
                       <span
                         className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
                           alertPending
                             ? "bg-amber-500/25 text-amber-100"
-                            : statusFilter === tab
+                            : statusFilter === tab || alertAwaitingReplied
                             ? "bg-emerald-500/25 text-emerald-100"
                             : "bg-zinc-800 text-zinc-300"
                         }`}
                       >
                         {count}
                       </span>
+                      {alertAwaitingReplied && (
+                        <span className="rounded-full bg-emerald-400/25 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
+                          {awaitingReplied} replied
+                        </span>
+                      )}
                     </button>
                   );
                 })}
