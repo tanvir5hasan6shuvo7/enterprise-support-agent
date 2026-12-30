@@ -562,7 +562,11 @@ export function StorefrontClient() {
             },
           ]);
         }
-        if (status.status === "completed" && status.cod_payout_ticket_id) {
+        if (
+          status.status === "completed" &&
+          status.cod_payout_ticket_id &&
+          Number(status.cod_payout_amount || 0) > 0
+        ) {
           setCodPayoutPrompt({
             ticketId: status.cod_payout_ticket_id,
             amount: Number(status.cod_payout_amount || 0),

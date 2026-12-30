@@ -1084,7 +1084,9 @@ export default function SupervisorDashboardPage() {
                                   variant="outline"
                                   className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-300"
                                 >
-                                  {ticket.resolution_type === "STORE_CREDIT_BONUS"
+                                  {ticket.resolution_type === "GDPR_ERASED"
+                                    ? "GDPR Erasure Approved"
+                                    : ticket.resolution_type === "STORE_CREDIT_BONUS"
                                     ? `Store Credit +10% ($${(
                                         ticket.resolution_amount || ticket.refund_amount * 1.1
                                       ).toFixed(2)})`

@@ -178,11 +178,20 @@ def _build_order_snapshot(
     risk = (ai_risk_score or "MEDIUM").upper()
 
     if "gdpr" in low_order or "delete" in low_reason or "erasure" in low_reason:
-        product_title = "GDPR Personal Data Erasure Request"
-        product_variant = "Account & PII Compliance · Art. 17"
-        product_image_url = "/samples/product-kettle.svg"
-        delivered_at = "Account Active · Verified Identity"
-        return_policy_tag = "Compliance Review Required"
+        return {
+            "product_title": "GDPR Personal Data Erasure Request",
+            "product_variant": "Account & PII Compliance · Art. 17",
+            "product_image_url": "/samples/product-kettle.svg",
+            "delivered_at": "Account Active · Verified Identity",
+            "return_policy_tag": "Compliance Review Required",
+            "customer_ltv": 1850.0,
+            "past_refunds_60d": 0,
+            "customer_tier": "VIP",
+            "pre_checks": [
+                {"label": "Identity Verified", "status": "pass"},
+                {"label": "GDPR Art. 17 Erasure", "status": "warn"},
+            ],
+        }
     elif refund_amount >= 800 or "boiler" in low_reason or "commercial" in low_reason or "machine" in low_reason:
         product_title = "Dual-Boiler Commercial Espresso Machine"
         product_variant = "Brushed Steel · 220V Pro Edition"
@@ -1029,7 +1038,7 @@ def decide_ticket_atomic(
             clean_reject_reason = (reject_reason or note or "Declined by supervisor").strip()
         elif amt <= 0:
             next_payout_status = "NOT_APPLICABLE"
-            norm_res_type = "FULL_REFUND"
+            norm_res_type = "GDPR_ERASED"
             final_res_amount = 0.0
         else:
             norm_res_type = (resolution_type or "FULL_REFUND").strip().upper()
@@ -1312,8 +1321,9 @@ def get_approved_cod_ticket_for_thread(thread_id: str) -> dict[str, Any] | None:
             LEFT JOIN supervisors sp ON sp.id = t.paid_by
             WHERE t.thread_id = ?
               AND t.status = 'APPROVED'
+              AND t.refund_amount > 0
               AND t.payment_method IN ('COD', 'B2B_BANK')
-              AND COALESCE(t.payout_status, '') != 'STORE_CREDIT_ISSUED'
+              AND COALESCE(t.payout_status, '') = 'AWAITING_PAYOUT'
             ORDER BY t.created_at DESC
             LIMIT 1
             """,

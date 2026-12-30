@@ -134,23 +134,31 @@ async def _handle_interrupt_pause(
         # Give each order in a multi-order message its own unique thread key after the first
         # so create_approval_ticket never collapses multiple orders into one ticket.
         ticket_thread_id = thread_id if idx == 0 else f"{thread_id}::ord-{oid}"
+        is_gdpr = action_type == "account_delete"
+        effective_oid = "GDPR-ACCT" if is_gdpr else oid
+        effective_pm = "CARD" if is_gdpr else (chat_req.payment_method if chat_req else "CARD")
+        effective_ds = "DELIVERED" if is_gdpr else (chat_req.delivery_status if chat_req else "DELIVERED")
+        summary_text = (
+            "AI Agent paused GDPR Account & Personal Data Deletion (Art. 17 Compliance). Requires supervisor verification before permanent erasure."
+            if is_gdpr
+            else (
+                f"AI Agent paused {action_type} for {effective_oid} (${refund_amount:,.2f}, "
+                f"{effective_pm.upper()} · {effective_ds.upper()}). "
+                f"{'High-value approval ($500+) requires Finance Manager review.' if refund_amount >= 500 else 'Eligible for Support Lead review.'}"
+            )
+        )
         t = create_approval_ticket(
             thread_id=ticket_thread_id,
-            order_id=oid,
+            order_id=effective_oid,
             customer_id=(chat_req.customer_id if chat_req and chat_req.customer_id else "CUST-STORE"),
             customer_name=(chat_req.customer_name if chat_req and chat_req.customer_name else "Storefront Customer"),
             refund_amount=refund_amount,
             reason=raw_query[:300] or f"Customer requested {action_type}",
-            ai_summary=(
-                f"AI Agent paused {action_type} for {oid} (${refund_amount:,.2f}, "
-                f"{(chat_req.payment_method if chat_req else 'CARD').upper()} · "
-                f"{(chat_req.delivery_status if chat_req else 'DELIVERED').upper()}). "
-                f"{'High-value approval ($500+) requires Finance Manager review.' if refund_amount >= 500 else 'Eligible for Support Lead review.'}"
-            ),
+            ai_summary=summary_text,
             evidence_urls=(chat_req.evidence_urls if chat_req else []),
             action_type=action_type,
-            payment_method=(chat_req.payment_method if chat_req else "CARD"),
-            delivery_status=(chat_req.delivery_status if chat_req else "DELIVERED"),
+            payment_method=effective_pm,
+            delivery_status=effective_ds,
         )
         created_tickets.append(t)
 
