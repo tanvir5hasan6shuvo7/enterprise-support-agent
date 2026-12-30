@@ -972,8 +972,8 @@ export function StorefrontClient() {
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-zinc-950 text-zinc-100">
-      {/* Top SaaS Navigation Bar */}
-      <header className="sticky top-0 z-20 border-b border-zinc-800/90 bg-zinc-950/90 backdrop-blur">
+      {/* Top SaaS Navigation Bar (scrolls naturally on mobile for full chat height, sticky on desktop) */}
+      <header className="relative z-20 border-b border-zinc-800/90 bg-zinc-950/90 backdrop-blur lg:sticky lg:top-0">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">

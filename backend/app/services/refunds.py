@@ -8,11 +8,12 @@ import re
 from app.config import settings
 from app.db import connect
 
-# Only treat a number as an order ID when it is clearly labelled:
-#   "order #7741", "order 7741", "order id: 7741", "order no. 7741", "#7741"
+# Match natural customer order ID formats:
+#   "ORD-7741", "ORD 7741", "ORD7741", "order ORD-7741", "order #7741",
+#   "order 7741", "order id: 7741", "order no. 7741", "#7741"
 # A bare amount such as "refund $500" must NOT be parsed as an order ID.
 _ORDER_ID_RE = re.compile(
-    r"(?:\border\s*(?:id|number|no\.?)?\s*[:#-]?\s*#?\s*|#)(\d{3,})\b",
+    r"(?:\border\s*(?:id|number|no\.?)?\s*[:#-]?\s*(?:ord\s*[-:#]?\s*)?#?\s*|\bord\s*[-:#]?\s*|#)(\d{3,})\b",
     flags=re.IGNORECASE,
 )
 

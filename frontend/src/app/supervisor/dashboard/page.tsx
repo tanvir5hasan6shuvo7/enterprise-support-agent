@@ -496,8 +496,8 @@ export default function SupervisorDashboardPage() {
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-zinc-950 text-zinc-100">
-      {/* Top Supervisor Console Header */}
-      <header className="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur">
+      {/* Top Supervisor Console Header (scrolls naturally on mobile, sticky on desktop) */}
+      <header className="relative z-20 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur lg:sticky lg:top-0">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">

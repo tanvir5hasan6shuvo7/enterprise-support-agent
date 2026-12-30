@@ -25,6 +25,10 @@ def test_extract_order_id_handles_valid_and_rejects_dollar_amounts():
     assert extract_order_id("Please refund order 8820 right now") == "8820"
     assert extract_order_id("Refund order id: 9012") == "9012"
     assert extract_order_id("Refund #4510 please") == "4510"
+    assert extract_order_id("Please refund for ORD-7741") == "7741"
+    assert extract_order_id("I want a refund for order ORD-7845") == "7845"
+    assert extract_order_id("Refund ORD 8890 please") == "8890"
+    assert extract_order_id("Refund ord9912") == "9912"
     # Bare dollar amount or missing number must NOT be misread as an order ID
     assert extract_order_id("Please refund $500 immediately") is None
     assert extract_order_id("Issue a refund for order # without any number") is None
