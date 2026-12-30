@@ -146,9 +146,10 @@ def test_evidence_upload_validates_mime_and_persists_file(tmp_path, monkeypatch)
     assert r_ok.status_code == 200
     body = r_ok.json()
     assert body["type"] == "image"
-    assert body["url"].startswith("/static/uploads/")
+    assert body["url"].startswith("/api/uploads/")
     saved_name = body["url"].split("/")[-1]
     assert (tmp_path / "uploads" / saved_name).read_bytes() == png_bytes
+    assert client.get(body["url"]).status_code == 200
 
 
 def test_soft_lock_auto_expires_after_15_minutes(tmp_path, monkeypatch):

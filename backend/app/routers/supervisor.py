@@ -10,6 +10,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.automation.n8n_notifier import notify_n8n
@@ -251,10 +252,27 @@ async def upload_evidence(req: EvidenceUploadRequest) -> dict[str, Any]:
 
     return {
         "type": media_type,
-        "url": f"/static/uploads/{file_name}",
+        "url": f"/api/uploads/{file_name}",
         "label": req.filename[:80],
         "size_bytes": len(binary),
     }
+
+
+@router.get("/uploads/{file_name}", tags=["Customer Media"])
+async def serve_uploaded_evidence(file_name: str) -> FileResponse:
+    """Serve uploaded customer proof images/videos under /api/uploads/ (works through /api/ Nginx proxy)."""
+    safe_name = file_name.strip()
+    if (
+        not safe_name
+        or "/" in safe_name
+        or "\\" in safe_name
+        or ".." in safe_name
+    ):
+        raise HTTPException(status_code=400, detail="Invalid file name.")
+    target_path = settings.data_path("uploads") / safe_name
+    if not target_path.is_file():
+        raise HTTPException(status_code=404, detail="Uploaded proof file not found.")
+    return FileResponse(path=str(target_path))
 
 
 @router.post("/chat/cod-payout", tags=["Customer Media"])

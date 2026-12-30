@@ -163,7 +163,7 @@ export function resolveMediaUrl(url: string): string {
   if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("data:")) {
     return url;
   }
-  if (url.startsWith("/static/")) {
+  if (url.startsWith("/static/") || url.startsWith("/api/uploads/")) {
     return `${API_BASE_URL}${url}`;
   }
   return url;

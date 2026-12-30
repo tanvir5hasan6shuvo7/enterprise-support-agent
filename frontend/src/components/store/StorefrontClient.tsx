@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
   Film,
   Loader2,
   MessageSquareMore,
@@ -26,6 +27,13 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   fetchEvalReport,
@@ -244,6 +252,54 @@ function createThreadId(): string {
   return `store-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+async function compressImageIfNeeded(file: File): Promise<File> {
+  if (
+    !file.type.startsWith("image/") ||
+    file.type === "image/gif" ||
+    file.type === "image/svg+xml" ||
+    file.size <= 600 * 1024
+  ) {
+    return file;
+  }
+  try {
+    const imgUrl = URL.createObjectURL(file);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Image decode failed"));
+      el.src = imgUrl;
+    });
+    URL.revokeObjectURL(imgUrl);
+
+    const maxDim = 1400;
+    let { width, height } = img;
+    if (width > maxDim || height > maxDim) {
+      if (width >= height) {
+        height = Math.round((height * maxDim) / width);
+        width = maxDim;
+      } else {
+        width = Math.round((width * maxDim) / height);
+        height = maxDim;
+      }
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/jpeg", 0.82)
+    );
+    if (!blob) return file;
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "photo";
+    return new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
+}
+
 function renderMessageText(content: string) {
   return content
     .replace(/[ \t]*\*?\[[^\]\n]*\(Sec\s*[\d.]+\)\]\*?/gi, "")
@@ -298,6 +354,7 @@ export function StorefrontClient() {
   const [infoReplyValidationErr, setInfoReplyValidationErr] = useState<
     string | null
   >(null);
+  const [previewMedia, setPreviewMedia] = useState<EvidenceItem | null>(null);
   const replyFileInputRef = useRef<HTMLInputElement | null>(null);
   const [codMethod, setCodMethod] = useState<
     "" | "STORE_CREDIT" | "BANK_TRANSFER" | "STRIPE_PAYOUT" | "PAYPAL"
@@ -579,25 +636,31 @@ export function StorefrontClient() {
   }, [awaitingPayoutTicketId]);
 
   async function handleReplyFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files || []);
+    const inputEl = e.currentTarget;
+    const files = Array.from(inputEl.files || []);
     if (files.length === 0) return;
     setError(null);
     setInfoReplyUploading(true);
+    const failedNames: string[] = [];
     try {
-      const uploadedItems: EvidenceItem[] = [];
-      for (const file of files) {
-        const uploaded = await uploadCustomerEvidence(file);
-        uploadedItems.push(uploaded);
+      for (const rawFile of files) {
+        try {
+          const readyFile = await compressImageIfNeeded(rawFile);
+          const uploaded = await uploadCustomerEvidence(readyFile);
+          setInfoReplyProofs((prev) => [...prev, uploaded]);
+          setInfoReplyValidationErr(null);
+        } catch {
+          failedNames.push(rawFile.name);
+        }
       }
-      setInfoReplyProofs((prev) => [...prev, ...uploadedItems]);
-      setInfoReplyValidationErr(null);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not upload proof file."
-      );
+      if (failedNames.length > 0) {
+        setError(
+          `Could not upload: ${failedNames.join(", ")}. Allowed: JPG, PNG, WEBP, GIF, MP4, WEBM (max 10 MB).`
+        );
+      }
     } finally {
       setInfoReplyUploading(false);
-      e.target.value = "";
+      inputEl.value = "";
     }
   }
 
@@ -722,22 +785,30 @@ export function StorefrontClient() {
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files || []);
-    e.target.value = "";
+    const inputEl = e.currentTarget;
+    const files = Array.from(inputEl.files || []);
     if (files.length === 0) return;
     setError(null);
     setUploading(true);
+    const failedNames: string[] = [];
     try {
-      const uploadedItems: EvidenceItem[] = [];
-      for (const file of files) {
-        const uploaded = await uploadCustomerEvidence(file);
-        uploadedItems.push(uploaded);
+      for (const rawFile of files) {
+        try {
+          const readyFile = await compressImageIfNeeded(rawFile);
+          const uploaded = await uploadCustomerEvidence(readyFile);
+          setAttachments((prev) => [...prev, uploaded]);
+        } catch {
+          failedNames.push(rawFile.name);
+        }
       }
-      setAttachments((prev) => [...prev, ...uploadedItems]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
+      if (failedNames.length > 0) {
+        setError(
+          `Could not upload: ${failedNames.join(", ")}. Allowed: JPG, PNG, WEBP, GIF, MP4, WEBM (max 10 MB).`
+        );
+      }
     } finally {
       setUploading(false);
+      inputEl.value = "";
     }
   }
 
@@ -1187,7 +1258,7 @@ export function StorefrontClient() {
                   ref={replyFileInputRef}
                   type="file"
                   multiple
-                  accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm"
+                  accept="image/*,video/*"
                   onChange={handleReplyFileUpload}
                   className="hidden"
                 />
@@ -1260,9 +1331,18 @@ export function StorefrontClient() {
                         {infoReplyProofs.map((proof, idx) => (
                           <span
                             key={`${proof.url}-${idx}`}
-                            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] text-emerald-200"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] text-emerald-200"
                           >
-                            {proof.label || `File #${idx + 1}`}
+                            <span className="max-w-[140px] truncate">
+                              {proof.label || `File #${idx + 1}`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewMedia(proof)}
+                              className="cursor-pointer underline opacity-85 hover:text-white"
+                            >
+                              Preview
+                            </button>
                             <button
                               type="button"
                               onClick={() =>
@@ -1472,7 +1552,7 @@ export function StorefrontClient() {
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"
+                    accept="image/*,video/*"
                     onChange={handleFileUpload}
                     className="hidden"
                   />
@@ -1534,14 +1614,13 @@ export function StorefrontClient() {
                         <span className="max-w-[160px] truncate">
                           {att.label || att.type}
                         </span>
-                        <a
-                          href={resolveMediaUrl(att.url)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[10px] underline opacity-80"
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMedia(att)}
+                          className="cursor-pointer text-[10px] underline opacity-85 hover:text-white"
                         >
                           Preview
-                        </a>
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -1597,6 +1676,59 @@ export function StorefrontClient() {
           </Card>
         </div>
       </main>
+
+      {/* In-App Customer Proof Preview Modal (stays inside Customer UI — never opens a broken tab) */}
+      <Dialog
+        open={Boolean(previewMedia)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewMedia(null);
+        }}
+      >
+        <DialogContent className="border-zinc-800 bg-zinc-950 text-zinc-100 sm:max-w-lg">
+          <DialogHeader className="pr-8">
+            <DialogTitle className="flex items-center gap-2 text-sm">
+              <Eye className="h-4 w-4 text-emerald-400" />
+              {previewMedia?.label || "Attached Proof Preview"}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-zinc-400">
+              Preview your attached photo or video before sending it to support.
+            </DialogDescription>
+          </DialogHeader>
+          {previewMedia && (
+            <div className="space-y-3">
+              <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-2">
+                {previewMedia.type === "video" &&
+                !previewMedia.url.endsWith(".svg") ? (
+                  <video
+                    src={resolveMediaUrl(previewMedia.url)}
+                    controls
+                    className="max-h-[55dvh] w-full"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={resolveMediaUrl(previewMedia.url)}
+                    alt={previewMedia.label || "Attached proof"}
+                    className="max-h-[55dvh] w-full object-contain"
+                  />
+                )}
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPreviewMedia(null)}
+                  className="h-8 border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800"
+                >
+                  <X className="mr-1.5 h-3.5 w-3.5" />
+                  Close Preview
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
