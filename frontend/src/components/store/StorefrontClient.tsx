@@ -16,6 +16,7 @@ import {
   MessageSquareMore,
   Package,
   Paperclip,
+  Plus,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -355,6 +356,8 @@ export function StorefrontClient() {
     string | null
   >(null);
   const [previewMedia, setPreviewMedia] = useState<EvidenceItem | null>(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const replyFileInputRef = useRef<HTMLInputElement | null>(null);
   const [codMethod, setCodMethod] = useState<
     "" | "STORE_CREDIT" | "BANK_TRANSFER" | "STRIPE_PAYOUT" | "PAYPAL"
@@ -449,6 +452,20 @@ export function StorefrontClient() {
     awaitingPayoutTicketId,
     statusCard,
   ]);
+
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const onDocClick = (ev: MouseEvent) => {
+      if (
+        attachMenuRef.current &&
+        !attachMenuRef.current.contains(ev.target as Node)
+      ) {
+        setAttachMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [attachMenuOpen]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -1177,24 +1194,30 @@ export function StorefrontClient() {
 
         {/* Right: Embedded AI Customer Chat Widget */}
         <div className="min-w-0 max-w-full lg:col-span-7">
-          <Card className="flex h-[calc(100vh-120px)] min-h-[580px] w-full max-w-full flex-col border-zinc-800 bg-zinc-900/60 text-zinc-100">
-            <CardHeader className="flex flex-row items-center justify-between border-b border-zinc-800 px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">
-                  <Bot className="h-4 w-4" />
+          <Card className="flex h-[calc(100dvh-20px)] min-h-[540px] w-full max-w-full flex-col gap-0 border-zinc-800 bg-zinc-900/60 py-0 text-zinc-100 lg:h-[calc(100vh-110px)]">
+            <CardHeader className="flex flex-row items-center justify-between border-b border-zinc-800 px-3 py-2 sm:px-4 sm:py-2.5">
+              <div className="flex items-center gap-2">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">
+                  <Bot className="h-3.5 w-3.5" />
                 </div>
-                <div>
-                  <CardTitle className="text-sm font-semibold">
+                <div className="min-w-0">
+                  <CardTitle className="text-xs font-semibold sm:text-sm">
                     AI Customer Support Assistant
                   </CardTitle>
-                  <p className="text-[11px] text-zinc-400">
+                  <p className="hidden text-[11px] text-zinc-400 sm:block">
                     PII Redaction Active · Prompt Injection Guard · Live SSE
                   </p>
                 </div>
               </div>
+              <Badge
+                variant="outline"
+                className="border-emerald-500/35 bg-emerald-500/10 text-[10px] text-emerald-300 sm:hidden"
+              >
+                Live AI
+              </Badge>
             </CardHeader>
 
-            <CardContent className="flex min-h-0 flex-1 flex-col p-4">
+            <CardContent className="flex min-h-0 flex-1 flex-col p-3 sm:p-4">
               {/* Message Feed */}
               <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-1">
                 {messages.map((msg) => (
@@ -1549,73 +1572,26 @@ export function StorefrontClient() {
                 </div>
               )}
 
-              {/* Evidence Upload & 1-Click Sample Proof Bar */}
-              <div className="mt-3 border-t border-zinc-800 pt-3">
-                <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept="image/*,video/*"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    disabled={uploading || limitReached}
-                    onClick={() => fileInputRef.current?.click()}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      uploading || limitReached
-                        ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
-                        : "cursor-pointer border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-emerald-500/50 hover:text-emerald-300"
-                    }`}
-                  >
-                    {uploading ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <Paperclip className="h-3 w-3 text-emerald-400" />
-                    )}
-                    Upload Photo / Video
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={limitReached}
-                    onClick={() => handleAttachSample(SAMPLE_PROOFS[0])}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
-                      limitReached
-                        ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
-                        : "cursor-pointer border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-300"
-                    }`}
-                  >
-                    <Camera className="h-3 w-3 text-emerald-400" />
-                    Attach Broken Item Photo
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={limitReached}
-                    onClick={() => handleAttachSample(SAMPLE_PROOFS[1])}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
-                      limitReached
-                        ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
-                        : "cursor-pointer border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-300"
-                    }`}
-                  >
-                    <Film className="h-3 w-3 text-emerald-400" />
-                    Attach Unboxing Video
-                  </button>
-                </div>
+              {/* Compact Gemini-Style "+" Add Context Bar & Input */}
+              <div className="mt-2 border-t border-zinc-800 pt-2.5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,video/*"
+                  onChange={handleFileUpload}
+                  className="hidden"
+                />
 
                 {attachments.length > 0 && (
-                  <div className="mb-2.5 flex flex-wrap gap-2">
+                  <div className="mb-2 flex flex-wrap gap-1.5">
                     {attachments.map((att, idx) => (
                       <div
                         key={`${att.url}-${idx}`}
-                        className="flex items-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-200"
+                        className="flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-200"
                       >
-                        <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-                        <span className="max-w-[160px] truncate">
+                        <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                        <span className="max-w-[140px] truncate">
                           {att.label || att.type}
                         </span>
                         <button
@@ -1646,8 +1622,76 @@ export function StorefrontClient() {
                     e.preventDefault();
                     handleSend();
                   }}
-                  className="flex gap-2"
+                  className="flex items-center gap-2"
                 >
+                  {/* Gemini-style "+" Add Context Popover Button */}
+                  <div ref={attachMenuRef} className="relative shrink-0">
+                    <button
+                      type="button"
+                      disabled={uploading || limitReached}
+                      onClick={() => setAttachMenuOpen((prev) => !prev)}
+                      title="Add context (Upload Photo / Video or Sample Proof)"
+                      aria-label="Add context"
+                      className={`group relative flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                        uploading || limitReached
+                          ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500"
+                          : attachMenuOpen
+                          ? "cursor-pointer border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                          : "cursor-pointer border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-emerald-500/60 hover:bg-zinc-900 hover:text-emerald-300"
+                      }`}
+                    >
+                      {uploading ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Plus
+                          className={`h-4 w-4 transition-transform ${
+                            attachMenuOpen ? "rotate-45" : ""
+                          }`}
+                        />
+                      )}
+                      <span className="pointer-events-none absolute bottom-full left-0 mb-2 hidden whitespace-nowrap rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-medium text-zinc-200 shadow-lg sm:group-hover:block">
+                        Add context
+                      </span>
+                    </button>
+
+                    {attachMenuOpen && (
+                      <div className="absolute bottom-full left-0 z-30 mb-2 w-56 rounded-xl border border-zinc-700 bg-zinc-900 p-1.5 shadow-xl">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            fileInputRef.current?.click();
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 hover:text-emerald-300"
+                        >
+                          <Paperclip className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Upload Photo / Video</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleAttachSample(SAMPLE_PROOFS[0]);
+                            setAttachMenuOpen(false);
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-zinc-300 transition hover:bg-zinc-800 hover:text-emerald-300"
+                        >
+                          <Camera className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Attach Broken Item Photo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleAttachSample(SAMPLE_PROOFS[1]);
+                            setAttachMenuOpen(false);
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-zinc-300 transition hover:bg-zinc-800 hover:text-emerald-300"
+                        >
+                          <Film className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Attach Unboxing Video</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <Input
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
