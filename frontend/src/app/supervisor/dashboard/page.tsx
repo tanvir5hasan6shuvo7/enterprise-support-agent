@@ -102,9 +102,10 @@ export default function SupervisorDashboardPage() {
   >({});
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
 
-  // Side-by-Side Proof Comparison Lightbox
+  // Side-by-Side Proof Comparison Lightbox (supports flipping through multiple customer photos/videos)
   const [lightboxMedia, setLightboxMedia] = useState<{
-    item: EvidenceItem;
+    items: EvidenceItem[];
+    activeIndex: number;
     officialImageUrl: string;
     productTitle: string;
     orderId: string;
@@ -935,7 +936,8 @@ export default function SupervisorDashboardPage() {
                                   type="button"
                                   onClick={() =>
                                     setLightboxMedia({
-                                      item: ev,
+                                      items: ticket.evidence_urls,
+                                      activeIndex: idx,
                                       officialImageUrl:
                                         snap?.product_image_url ||
                                         "/samples/product-grinder.svg",
@@ -1289,79 +1291,158 @@ export default function SupervisorDashboardPage() {
               Compare the official Shopify product catalog image against the customer&apos;s submitted proof photo/video.
             </DialogDescription>
           </DialogHeader>
-          {lightboxMedia && (
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-300">
-                    <span>Official Shopify Product SKU</span>
-                    <Badge
-                      variant="outline"
-                      className="border-zinc-700 text-[10px] text-zinc-400"
-                    >
-                      Catalog Reference
-                    </Badge>
-                  </div>
-                  <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={resolveMediaUrl(lightboxMedia.officialImageUrl)}
-                      alt={lightboxMedia.productTitle}
-                      className="h-44 w-full object-contain sm:h-[300px]"
-                    />
-                  </div>
-                  <p className="text-[11px] text-zinc-400">
-                    {lightboxMedia.productTitle}
-                  </p>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
-                    <span>Customer Uploaded Proof</span>
-                    <Badge
-                      variant="outline"
-                      className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-300"
-                    >
-                      Submitted Evidence
-                    </Badge>
-                  </div>
-                  <div className="overflow-hidden rounded-xl border border-emerald-500/35 bg-zinc-900 p-2">
-                    {lightboxMedia.item.type === "video" &&
-                    !lightboxMedia.item.url.endsWith(".svg") ? (
-                      <video
-                        src={resolveMediaUrl(lightboxMedia.item.url)}
-                        controls
-                        className="h-44 w-full sm:h-[300px]"
-                      />
-                    ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
+          {lightboxMedia && (() => {
+            const activeItem =
+              lightboxMedia.items[lightboxMedia.activeIndex] ||
+              lightboxMedia.items[0];
+            const totalItems = lightboxMedia.items.length;
+            if (!activeItem) return null;
+            return (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-300">
+                      <span>Official Shopify Product SKU</span>
+                      <Badge
+                        variant="outline"
+                        className="border-zinc-700 text-[10px] text-zinc-400"
+                      >
+                        Catalog Reference
+                      </Badge>
+                    </div>
+                    <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={resolveMediaUrl(lightboxMedia.item.url)}
-                        alt={lightboxMedia.item.label || "Customer evidence"}
+                        src={resolveMediaUrl(lightboxMedia.officialImageUrl)}
+                        alt={lightboxMedia.productTitle}
                         className="h-44 w-full object-contain sm:h-[300px]"
                       />
-                    )}
+                    </div>
+                    <p className="text-[11px] text-zinc-400">
+                      {lightboxMedia.productTitle}
+                    </p>
                   </div>
-                  <p className="text-[11px] text-zinc-400">
-                    {lightboxMedia.item.label || "Customer attachment"}
-                  </p>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-emerald-300">
+                      <span>Customer Uploaded Proof</span>
+                      <div className="flex items-center gap-1.5">
+                        {totalItems > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightboxMedia((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        activeIndex:
+                                          (prev.activeIndex - 1 + totalItems) %
+                                          totalItems,
+                                      }
+                                    : null
+                                )
+                              }
+                              className="cursor-pointer rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-200 hover:border-emerald-500/50 hover:text-white"
+                            >
+                              ← Prev
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightboxMedia((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        activeIndex:
+                                          (prev.activeIndex + 1) % totalItems,
+                                      }
+                                    : null
+                                )
+                              }
+                              className="cursor-pointer rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-200 hover:border-emerald-500/50 hover:text-white"
+                            >
+                              Next →
+                            </button>
+                          </>
+                        )}
+                        <Badge
+                          variant="outline"
+                          className="border-emerald-500/40 bg-emerald-500/10 font-mono text-[10px] text-emerald-300"
+                        >
+                          {lightboxMedia.activeIndex + 1}/{totalItems}
+                        </Badge>
+                      </div>
+                    </div>
+                    <div className="overflow-hidden rounded-xl border border-emerald-500/35 bg-zinc-900 p-2">
+                      {activeItem.type === "video" &&
+                      !activeItem.url.endsWith(".svg") ? (
+                        <video
+                          key={activeItem.url}
+                          src={resolveMediaUrl(activeItem.url)}
+                          controls
+                          className="h-44 w-full sm:h-[300px]"
+                        />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={resolveMediaUrl(activeItem.url)}
+                          alt={activeItem.label || "Customer evidence"}
+                          className="h-44 w-full object-contain sm:h-[300px]"
+                        />
+                      )}
+                    </div>
+                    <p className="truncate text-[11px] text-zinc-400">
+                      {activeItem.label || "Customer attachment"}
+                    </p>
+                  </div>
+                </div>
+
+                {totalItems > 1 && (
+                  <div className="flex items-center gap-2 overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-900/70 p-2">
+                    {lightboxMedia.items.map((ev, i) => (
+                      <button
+                        key={`${ev.url}-${i}`}
+                        type="button"
+                        onClick={() =>
+                          setLightboxMedia((prev) =>
+                            prev ? { ...prev, activeIndex: i } : null
+                          )
+                        }
+                        className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] transition ${
+                          i === lightboxMedia.activeIndex
+                            ? "border-emerald-400 bg-emerald-500/20 font-semibold text-emerald-100"
+                            : "border-zinc-700 bg-zinc-950 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
+                        }`}
+                      >
+                        {ev.type === "video" ? (
+                          <Film className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <ImageIcon className="h-3 w-3 text-emerald-400" />
+                        )}
+                        <span className="max-w-[130px] truncate">
+                          {ev.label || `Proof #${i + 1}`}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex justify-end border-t border-zinc-800 pt-2.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setLightboxMedia(null)}
+                    className="h-8 border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800"
+                  >
+                    <X className="mr-1.5 h-3.5 w-3.5" />
+                    Close Viewer
+                  </Button>
                 </div>
               </div>
-
-              <div className="flex justify-end border-t border-zinc-800 pt-2.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setLightboxMedia(null)}
-                  className="h-8 border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800"
-                >
-                  <X className="mr-1.5 h-3.5 w-3.5" />
-                  Close Viewer
-                </Button>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </DialogContent>
       </Dialog>
 
